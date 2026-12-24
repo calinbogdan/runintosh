@@ -43,7 +43,8 @@ type Config struct {
 }
 
 type Runner struct {
-	Repo  string `json:"repo"`
+	// Repo is empty until setup picks it from the user's repositories.
+	Repo  string `json:"repo,omitempty"`
 	Start string `json:"start"`
 }
 
@@ -53,6 +54,25 @@ type VM struct {
 }
 
 func (c Config) Has(use string) bool { return slices.Contains(c.Uses, use) }
+
+// RunnerHere reports whether setup should install the runner directly on this Mac.
+func (c Config) RunnerHere() bool {
+	return c.Has(UseRunner) && c.Runner != nil && c.RunIn == RunDirect
+}
+
+// CanSetUp reports whether `runintosh setup` has anything to do.
+func (c Config) CanSetUp() bool { return c.RunnerHere() || c.KeepAwake }
+
+// NotYet names the choices that runintosh can save but not set up, or returns "".
+func (c Config) NotYet() string {
+	switch {
+	case c.RunIn == RunLinuxVM:
+		return "runintosh can't set up the Linux VM yet. To run jobs directly on this Mac instead, run: runintosh init"
+	case c.Has(UseSandcastle):
+		return "runintosh can't set up Sandcastle yet."
+	}
+	return ""
+}
 
 var repoPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)
 
@@ -92,10 +112,12 @@ func (c Config) Validate(h host.Info) error {
 	}
 	if c.Has(UseRunner) {
 		if c.Runner == nil {
-			return errors.New("the runner needs a repository")
+			return errors.New("the runner settings are missing")
 		}
-		if err := ValidateRepo(c.Runner.Repo); err != nil {
-			return err
+		if c.Runner.Repo != "" {
+			if err := ValidateRepo(c.Runner.Repo); err != nil {
+				return err
+			}
 		}
 		if err := oneOf("start", c.Runner.Start, StartBoot, StartLogin, StartManual); err != nil {
 			return err
@@ -137,6 +159,20 @@ func DefaultPath() (string, error) {
 		base = filepath.Join(home, ".config")
 	}
 	return filepath.Join(base, "runintosh", "config.json"), nil
+}
+
+// DataDir is ~/.local/share/runintosh, honouring XDG_DATA_HOME. Everything
+// setup downloads or creates is recorded there, so reset can undo it.
+func DataDir() (string, error) {
+	base := os.Getenv("XDG_DATA_HOME")
+	if base == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		base = filepath.Join(home, ".local", "share")
+	}
+	return filepath.Join(base, "runintosh"), nil
 }
 
 // Load reads a saved config. A missing file returns an error matching os.ErrNotExist.

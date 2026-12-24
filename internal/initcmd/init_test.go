@@ -8,10 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/charmbracelet/huh"
-
 	"github.com/calinbogdan/runintosh/internal/config"
 	"github.com/calinbogdan/runintosh/internal/host"
+	"github.com/calinbogdan/runintosh/internal/prompt"
 )
 
 var mini = host.Info{MacOSMajor: 26, Arch: "arm64", CPUs: 10, MemoryGB: 16, FileVaultOn: true, Virtualization: true}
@@ -36,7 +35,7 @@ func (s *script) answer(title string) (any, error) {
 	return nil, nil
 }
 
-func (s *script) multi(title string, _ []option, cur []string) ([]string, error) {
+func (s *script) Multi(title string, _ []prompt.Option, cur []string) ([]string, error) {
 	a, err := s.answer(title)
 	if a != nil {
 		cur = a.([]string)
@@ -44,7 +43,7 @@ func (s *script) multi(title string, _ []option, cur []string) ([]string, error)
 	return cur, err
 }
 
-func (s *script) choose(title, _ string, _ []option, cur string) (string, error) {
+func (s *script) Choose(title, _ string, _ []prompt.Option, cur string) (string, error) {
 	a, err := s.answer(title)
 	if a != nil {
 		cur = a.(string)
@@ -52,7 +51,7 @@ func (s *script) choose(title, _ string, _ []option, cur string) (string, error)
 	return cur, err
 }
 
-func (s *script) text(title, _, cur string, validate func(string) error) (string, error) {
+func (s *script) Text(title, _, cur string, validate func(string) error) (string, error) {
 	a, err := s.answer(title)
 	if err != nil {
 		return "", err
@@ -63,7 +62,7 @@ func (s *script) text(title, _, cur string, validate func(string) error) (string
 	return cur, validate(cur)
 }
 
-func (s *script) confirm(title, _ string, cur bool) (bool, error) {
+func (s *script) Confirm(title, _ string, cur bool) (bool, error) {
 	a, err := s.answer(title)
 	if a != nil {
 		cur = a.(bool)
@@ -87,6 +86,7 @@ func start(t *testing.T, h host.Info, answers map[string]any) (command, *script,
 		host: h, ask: s, out: &bytes.Buffer{},
 		isTTY:    func() bool { return true },
 		isPublic: func(r string) (bool, error) { return strings.HasPrefix(r, "public/"), nil },
+		setUp:    func(string, bool) error { return nil },
 	}, s, filepath.Join(t.TempDir(), "sub", "config.json")
 }
 
@@ -186,7 +186,7 @@ func TestChangingDeviceResetsItsAnswers(t *testing.T) {
 
 func TestCancelSavesNothing(t *testing.T) {
 	for name, answers := range map[string]map[string]any{
-		"ctrl-c":   {"What do you": huh.ErrUserAborted},
+		"ctrl-c":   {"What do you": prompt.ErrAborted},
 		"declined": {"What do you": []string{config.UseSandcastle}, "What kind": config.DevicePersonal, "Save": false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -206,7 +206,7 @@ func TestRejected(t *testing.T) {
 		want string
 	}{
 		"public repo":       {append(runner[:5:5], "--repo", "public/x"), "is public"},
-		"missing repo":      {runner, "owner/name"},
+		"missing repo":      {runner, "needs --repo"},
 		"unknown use":       {[]string{"--yes", "--use", "toaster", "--device", "personal"}, "use must be"},
 		"no use":            {[]string{"--yes", "--device", "personal"}, "at least one use"},
 		"too many cores":    {[]string{"--yes", "--use", "sandcastle", "--device", "personal", "--run-in", "linux-vm", "--cpus", "11"}, "between 1 and 10"},
@@ -228,5 +228,36 @@ func TestPublicRepoAllowedExplicitly(t *testing.T) {
 	c, _, path := start(t, mini, nil)
 	if err := c.run([]string{"--yes", "--config", path, "--use", "runner", "--device", "personal", "--repo", "public/x", "--allow-public-repo"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSetUpIsOfferedOnlyWhenPossible(t *testing.T) {
+	runner := map[string]any{"What do you": []string{config.UseRunner}, "What kind": config.DevicePersonal}
+	with := func(k string, v any) map[string]any {
+		m := map[string]any{k: v}
+		for k, v := range runner {
+			m[k] = v
+		}
+		return m
+	}
+	for name, tc := range map[string]struct {
+		answers map[string]any
+		want    bool
+	}{
+		"direct runner, repo picked later": {runner, true},
+		"runner in a VM":                   {with("Where should", config.RunLinuxVM), false},
+		"sandcastle only":                  {map[string]any{"What do you": []string{config.UseSandcastle}, "What kind": config.DevicePersonal}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, _, path := start(t, mini, tc.answers)
+			called := false
+			c.setUp = func(p string, _ bool) error { called = p == path; return nil }
+			if err := c.run([]string{"--config", path}); err != nil {
+				t.Fatal(err)
+			}
+			if called != tc.want {
+				t.Fatalf("setup offered: %v, want %v", called, tc.want)
+			}
+		})
 	}
 }

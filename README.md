@@ -2,7 +2,7 @@
 
 Turn a fresh Mac into a GitHub Actions self-hosted runner, a [Sandcastle](https://github.com/mattpocock/sandcastle) host for sandboxed coding agents, or both.
 
-> **Early preview:** `runintosh init` asks what you want and saves your answers. It doesn't set up the runner or Sandcastle yet.
+> **Early preview:** `runintosh` sets up a runner whose jobs run directly on your Mac. Setting up Sandcastle and running jobs in a Linux VM aren't available yet.
 
 ## Install
 
@@ -18,24 +18,37 @@ Run the same command again to update. Your saved answers are kept.
 
 **Requirements:** macOS 13 or later, on Apple silicon or Intel. Setting core and memory limits needs Apple silicon and macOS 26 or later.
 
-## Change your answers
+## Set up a runner
 
-```sh
-runintosh init
-```
+`runintosh init` asks what you want, then offers to set it up:
 
-## Start again
+1. **Log in to GitHub.** Your browser opens and you enter a one-time code. If `runintosh` logged you in, it logs you out again when it's done, so jobs can't use your login.
+2. **Pick a private repository** you're an admin of. `runintosh` downloads GitHub's runner, registers it and starts it.
+3. **Choose workflow jobs to move to your Mac.** You see the exact changes first, and they go into a pull request.
 
-```sh
-runintosh reset
-```
+To run just one part again:
 
-This deletes your saved answers, so the next `runintosh init` starts from scratch. `runintosh` stays installed.
+| Command | What it does |
+|---|---|
+| `runintosh init` | Change your answers |
+| `runintosh setup` | Set up this Mac from your saved answers |
+| `runintosh workflows` | Move workflow jobs to this Mac |
+| `runintosh start` | Run the runner in this window, if you chose to start it yourself |
+| `runintosh reset` | Undo the setup and delete your answers |
+
+**Good to know:**
+
+- **Jobs run as you** and can read your files. Only use a private repository whose contributors you trust.
+- **If your Mac is off or asleep, its jobs wait.** They don't fall back to GitHub's runners.
+- **The runner starts when you log in**, not when the Mac turns on. For a Mac that restarts unattended, turn on automatic login in System Settings, which needs FileVault off.
+- **Most jobs need Apple's command line developer tools.** If they're missing, setup opens Apple's installer, which asks for an administrator password.
+- **Jobs that use Docker or service containers need Linux**, so they can't move.
 
 ## Uninstall
 
 ```sh
-rm -rf ~/.local/bin/runintosh ~/.config/runintosh
+runintosh reset
+rm ~/.local/bin/runintosh
 ```
 
 If the installer added a line ending in `# added by runintosh` to `~/.zshrc` or `~/.bash_profile`, you can delete that too.

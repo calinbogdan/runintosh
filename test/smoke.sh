@@ -5,7 +5,7 @@ set -euo pipefail
 bin=${1:-$(command -v runintosh)} || { echo "runintosh is not on PATH" >&2; exit 1; }
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-export XDG_CONFIG_HOME="$tmp/xdg"
+export XDG_CONFIG_HOME="$tmp/xdg" XDG_DATA_HOME="$tmp/data"
 config="$XDG_CONFIG_HOME/runintosh/config.json"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -61,7 +61,8 @@ refused "need --run-in linux-vm" --yes --use sandcastle --device personal --cpus
 pass "invalid use is refused"
 
 rm -f "$config"
-expect -f - "$bin" "$vm" <<'EXPECT' || fail "interactive prompts"
+# As screen, because prompts otherwise wait seconds for colours expect can't report.
+TERM=screen-256color expect -f - "$bin" "$vm" <<'EXPECT' || fail "interactive prompts"
 log_user 0
 set timeout 20
 # Resize from inside: doing it from here can close the terminal before init opens it.
@@ -93,5 +94,32 @@ if "$bin" reset >/dev/null 2>&1 </dev/null; then fail "reset did not ask first";
 "$bin" reset --yes | grep -q "Nothing to reset" || fail "a second reset should find nothing"
 pass "reset"
 
-[ "$before" = "$(mac_state)" ] || fail "init changed sleep settings or launch agents"
+# refuses <expected message> <command...>: any other command must fail and say why.
+refuses() {
+  local want=$1 out; shift
+  if out=$("$bin" "$@" 2>&1 </dev/null); then fail "accepted: $*"; fi
+  [[ $out == *"$want"* ]] || fail "$*: expected '$want', got: $out"
+}
+refuses "runintosh init" setup --yes
+refuses "no runner yet" start
+refuses "no runner yet" workflows
+"$bin" init --yes --use sandcastle --device personal >/dev/null
+refuses "needs a terminal" setup
+refuses "nothing to set up" setup --yes
+[ ! -e "$XDG_DATA_HOME" ] || fail "a refused setup left files behind"
+pass "setup, start and workflows are refused until they can work"
+
+# Only on throwaway Macs: elsewhere this could replace your own login item.
+if [ "${CI:-}" = true ]; then
+  "$bin" init --yes --use sandcastle --device dedicated --keep-awake >/dev/null
+  "$bin" setup --yes >/dev/null
+  launchctl list | grep -q com.runintosh.keepawake || fail "setup did not keep the Mac awake"
+  "$bin" reset --yes >/dev/null
+  if launchctl list | grep -q com.runintosh.keepawake; then fail "reset left the keep-awake login item running"; fi
+  [ ! -e "$XDG_DATA_HOME/runintosh" ] || fail "reset left files behind"
+  pass "setup keeps the Mac awake, and reset undoes it"
+fi
+rm -f "$config"
+
+[ "$before" = "$(mac_state)" ] || fail "sleep settings or launch agents were changed"
 pass "the Mac's settings are unchanged"

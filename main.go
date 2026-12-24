@@ -1,12 +1,16 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/calinbogdan/runintosh/internal/initcmd"
+	"github.com/calinbogdan/runintosh/internal/setup"
 )
 
 // version is set when a release is built.
@@ -15,11 +19,14 @@ var version = "dev"
 const usage = `runintosh turns a Mac into a GitHub Actions runner, a Sandcastle host, or both.
 
 Usage:
-  runintosh init       Choose what this Mac is for
-  runintosh reset      Delete your saved choices, to start again
+  runintosh init       Choose what this Mac is for, then set it up
+  runintosh setup      Set up this Mac from your saved choices
+  runintosh workflows  Move workflow jobs to this Mac, through a pull request
+  runintosh start      Run the runner in this window, if you chose to start it yourself
+  runintosh reset      Undo setup and delete your saved choices
   runintosh --version  Show the installed version
 
-Run "runintosh init --help" or "runintosh reset --help" for flags.
+Add --help to a command for its flags.
 `
 
 func main() {
@@ -27,11 +34,35 @@ func main() {
 		fmt.Print(usage)
 		return
 	}
+	// Ctrl+C cancels the current step instead of ending the program, so that a
+	// command can still log out of GitHub.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	exit := func(err error) {
+		if err != nil && ctx.Err() != nil {
+			// Whatever failed did so because it was interrupted.
+			err = context.Canceled
+		}
+		exit(err)
+	}
+	args := os.Args[2:]
 	switch os.Args[1] {
 	case "init":
-		exit(initcmd.Run(os.Args[2:], os.Stdout))
+		exit(initcmd.Run(args, os.Stdout, func(path string, allowPublic bool) error {
+			setupArgs := []string{"--config", path}
+			if allowPublic {
+				setupArgs = append(setupArgs, "--allow-public-repo")
+			}
+			return setup.Run(ctx, setupArgs, os.Stdout)
+		}))
+	case "setup":
+		exit(setup.Run(ctx, args, os.Stdout))
+	case "workflows":
+		exit(setup.Workflows(ctx, args, os.Stdout))
+	case "start":
+		exit(setup.Start(ctx, args, os.Stdout, syscall.Exec))
 	case "reset":
-		exit(initcmd.Reset(os.Args[2:], os.Stdout))
+		exit(setup.Reset(ctx, args, os.Stdout))
 	case "version", "--version":
 		fmt.Println("runintosh", version)
 	case "help", "-h", "--help":
@@ -46,8 +77,11 @@ func exit(err error) {
 	switch {
 	case err == nil, errors.Is(err, flag.ErrHelp):
 		os.Exit(0)
-	case errors.Is(err, initcmd.ErrCancelled), errors.Is(err, initcmd.ErrNotReset):
+	case errors.Is(err, initcmd.ErrCancelled), errors.Is(err, setup.ErrCancelled):
 		fmt.Fprintln(os.Stderr, err)
+		os.Exit(130)
+	case errors.Is(err, context.Canceled):
+		fmt.Fprintln(os.Stderr, "Stopped part way. To finish, run the command again; to undo, run: runintosh reset")
 		os.Exit(130)
 	}
 	fmt.Fprintln(os.Stderr, "Error:", err)

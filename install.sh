@@ -87,7 +87,7 @@ main() {
     echo "Your saved choices are unchanged. To change them, run: runintosh init"
   elif [ -t 1 ]; then
     # This script may be arriving on stdin, so read answers from the terminal on stdout.
-    "$dir/runintosh" init <&1 || echo "To answer the questions later, run: $dir/runintosh init"
+    "$dir/runintosh" init <&1 || echo "To continue later, run: $dir/runintosh init"
   else
     echo "Next, run: $dir/runintosh init"
   fi

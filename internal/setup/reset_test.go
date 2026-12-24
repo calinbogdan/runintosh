@@ -1,4 +1,4 @@
-package initcmd
+package setup
 
 import (
 	"errors"
@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/charmbracelet/huh"
+	"github.com/calinbogdan/runintosh/internal/prompt"
 )
 
 func savedFile(t *testing.T, content string) string {
@@ -24,11 +24,13 @@ func savedFile(t *testing.T, content string) string {
 
 func TestResetDeletesEvenADamagedConfig(t *testing.T) {
 	path := savedFile(t, "{not json")
-	c, _, _ := start(t, mini, map[string]any{"Delete": true})
+	c := start(t, nil, map[string]any{"Delete": true})
 	if err := c.reset([]string{"--config", path}); err != nil {
 		t.Fatal(err)
 	}
-	notSaved(t, filepath.Dir(path))
+	if exists(filepath.Dir(path)) {
+		t.Fatal("the config was kept")
+	}
 	if err := c.reset([]string{"--config", path}); err != nil {
 		t.Fatalf("second reset: %v", err)
 	}
@@ -40,11 +42,13 @@ func TestResetKeepsOtherFiles(t *testing.T) {
 	if err := os.WriteFile(other, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c, _, _ := start(t, mini, nil)
+	c := start(t, nil, nil)
 	if err := c.reset([]string{"--yes", "--config", path}); err != nil {
 		t.Fatal(err)
 	}
-	notSaved(t, path)
+	if exists(path) {
+		t.Fatal("the config was kept")
+	}
 	if _, err := os.Stat(other); err != nil {
 		t.Fatal(err)
 	}
@@ -53,12 +57,12 @@ func TestResetKeepsOtherFiles(t *testing.T) {
 func TestResetNeedsConfirmation(t *testing.T) {
 	for name, answers := range map[string]map[string]any{
 		"default is no": nil,
-		"ctrl-c":        {"Delete": huh.ErrUserAborted},
+		"ctrl-c":        {"Delete": prompt.ErrAborted},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := savedFile(t, "{}")
-			c, _, _ := start(t, mini, answers)
-			if err := c.reset([]string{"--config", path}); !errors.Is(err, ErrNotReset) {
+			c := start(t, nil, answers)
+			if err := c.reset([]string{"--config", path}); !errors.Is(err, ErrCancelled) {
 				t.Fatalf("got %v", err)
 			}
 			if _, err := os.Stat(path); err != nil {
@@ -67,7 +71,7 @@ func TestResetNeedsConfirmation(t *testing.T) {
 		})
 	}
 	path := savedFile(t, "{}")
-	c, _, _ := start(t, mini, nil)
+	c := start(t, nil, nil)
 	c.isTTY = func() bool { return false }
 	if err := c.reset([]string{"--config", path}); err == nil || !strings.Contains(err.Error(), "--yes") {
 		t.Fatalf("got %v", err)

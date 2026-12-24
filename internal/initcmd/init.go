@@ -1,5 +1,5 @@
 // Package initcmd implements `runintosh init`: it asks what this Mac is for and
-// saves the answers. It changes nothing else on the Mac.
+// saves the answers. It changes nothing else on the Mac: package setup does that.
 package initcmd
 
 import (
@@ -13,48 +13,40 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/huh"
-	"golang.org/x/term"
-
 	"github.com/calinbogdan/runintosh/internal/config"
 	"github.com/calinbogdan/runintosh/internal/host"
+	"github.com/calinbogdan/runintosh/internal/prompt"
 )
 
-var (
-	// ErrCancelled means the user backed out and nothing was saved.
-	ErrCancelled = errors.New("cancelled; nothing was saved")
-	// ErrNotReset means the user backed out of reset.
-	ErrNotReset = errors.New("cancelled; your saved choices are unchanged")
-	errNoUse    = errors.New("choose at least one")
-)
+// ErrCancelled means the user backed out and nothing was saved.
+var ErrCancelled = errors.New("cancelled; nothing was saved")
 
 type command struct {
 	host     host.Info
-	ask      prompter
+	ask      prompt.Prompter
 	isPublic func(repo string) (bool, error)
 	isTTY    func() bool
 	out      io.Writer
+	// setUp offers to act on the saved choices.
+	setUp func(path string, allowPublic bool) error
 }
 
-// Run executes `runintosh init` with the arguments after "init".
-func Run(args []string, out io.Writer) error {
+// Run executes `runintosh init` with the arguments after "init". Once the
+// answers are saved, it calls setUp if there is something to set up.
+func Run(args []string, out io.Writer, setUp func(path string, allowPublic bool) error) error {
 	h, err := host.Detect()
 	if err != nil {
 		return err
 	}
-	c := command{host: h, ask: terminal{}, isPublic: repoIsPublic, isTTY: stdioIsTerminal, out: out}
+	c := command{host: h, ask: prompt.Terminal{}, isPublic: repoIsPublic, isTTY: prompt.IsTTY, out: out, setUp: setUp}
 	return c.run(args)
-}
-
-func stdioIsTerminal() bool {
-	return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
 }
 
 func (c command) run(args []string) error {
 	fs := flag.NewFlagSet("runintosh init", flag.ContinueOnError)
 	fs.SetOutput(c.out)
 	fs.Usage = func() {
-		fmt.Fprintln(c.out, "Choose what this Mac is for. Saves your answers and changes nothing else.\n\nUsage: runintosh init [flags]\n\nFlags preset the answers; add --yes to skip the questions.")
+		fmt.Fprintln(c.out, "Choose what this Mac is for. Saves your answers, then offers to set it up.\n\nUsage: runintosh init [flags]\n\nFlags preset the answers; add --yes to skip the questions.")
 		fs.PrintDefaults()
 	}
 	path := fs.String("config", "", "config `file` (default ~/.config/runintosh/config.json)")
@@ -132,7 +124,7 @@ func (c command) run(args []string) error {
 		// Leave sleep alone unless told otherwise: --yes means nobody saw the question.
 		c.fillDefaults(&cfg)
 	} else if err := c.askAll(&cfg, awakeSet, *allowPublic); err != nil {
-		if errors.Is(err, huh.ErrUserAborted) {
+		if errors.Is(err, prompt.ErrAborted) {
 			return ErrCancelled
 		}
 		return err
@@ -148,6 +140,9 @@ func (c command) run(args []string) error {
 		return err
 	}
 	if *yes && cfg.Runner != nil {
+		if cfg.Runner.Repo == "" {
+			return errors.New("--yes needs --repo for the runner")
+		}
 		if err := c.checkRepo(cfg.Runner.Repo, *allowPublic); err != nil {
 			return err
 		}
@@ -155,8 +150,8 @@ func (c command) run(args []string) error {
 
 	c.summary(cfg)
 	if !*yes {
-		ok, err := c.ask.confirm("Save these choices?", "", true)
-		if errors.Is(err, huh.ErrUserAborted) || (err == nil && !ok) {
+		ok, err := c.ask.Confirm("Save these choices?", "", true)
+		if errors.Is(err, prompt.ErrAborted) || (err == nil && !ok) {
 			return ErrCancelled
 		}
 		if err != nil {
@@ -166,23 +161,34 @@ func (c command) run(args []string) error {
 	if err := config.Save(*path, cfg); err != nil {
 		return err
 	}
-	fmt.Fprintf(c.out, "Saved to %s\nNothing on this Mac has been set up or changed yet.\n", *path)
-	return nil
+	fmt.Fprintf(c.out, "Saved to %s\n", *path)
+	if why := cfg.NotYet(); why != "" {
+		fmt.Fprintln(c.out, why)
+	}
+	if !cfg.CanSetUp() {
+		fmt.Fprintln(c.out, "Nothing on this Mac has been set up or changed yet.")
+		return nil
+	}
+	if *yes {
+		fmt.Fprintln(c.out, "Nothing on this Mac has been changed. To set it up, run: runintosh setup")
+		return nil
+	}
+	return c.setUp(*path, *allowPublic)
 }
 
 func (c command) askAll(cfg *config.Config, awakeSet, allowPublic bool) error {
 	var err error
-	if cfg.Uses, err = c.ask.multi("What do you want to use this Mac for?", []option{
-		{"GitHub Actions self-hosted runner", config.UseRunner},
-		{"Sandcastle: coding agents in sandboxes", config.UseSandcastle},
+	if cfg.Uses, err = c.ask.Multi("What do you want to use this Mac for?", []prompt.Option{
+		{Label: "GitHub Actions self-hosted runner", Value: config.UseRunner},
+		{Label: "Sandcastle: coding agents in sandboxes", Value: config.UseSandcastle},
 	}, cfg.Uses); err != nil {
 		return err
 	}
 
 	previous := cfg.Device
-	if cfg.Device, err = c.ask.choose("What kind of Mac is this?", "", []option{
-		{"Dedicated: bought or set aside for this", config.DeviceDedicated},
-		{"Personal: I also use it day to day", config.DevicePersonal},
+	if cfg.Device, err = c.ask.Choose("What kind of Mac is this?", "", []prompt.Option{
+		{Label: "Dedicated: bought or set aside for this", Value: config.DeviceDedicated},
+		{Label: "Personal: I also use it day to day", Value: config.DevicePersonal},
 	}, cfg.Device); err != nil {
 		return err
 	}
@@ -193,7 +199,10 @@ func (c command) askAll(cfg *config.Config, awakeSet, allowPublic bool) error {
 	c.fillDefaults(cfg)
 
 	if cfg.Has(config.UseRunner) {
-		if cfg.Runner.Repo, err = c.ask.text("Which GitHub repository should it run jobs for?", "owner/name", cfg.Runner.Repo, func(s string) error {
+		if cfg.Runner.Repo, err = c.ask.Text("Which GitHub repository should it run jobs for?", "owner/name, or leave empty to pick from a list after logging in to GitHub", cfg.Runner.Repo, func(s string) error {
+			if s == "" {
+				return nil
+			}
 			if err := config.ValidateRepo(s); err != nil {
 				return err
 			}
@@ -205,13 +214,15 @@ func (c command) askAll(cfg *config.Config, awakeSet, allowPublic bool) error {
 		}); err != nil {
 			return err
 		}
-		if err := c.checkRepo(cfg.Runner.Repo, allowPublic); err != nil {
-			return err
+		if cfg.Runner.Repo != "" {
+			if err := c.checkRepo(cfg.Runner.Repo, allowPublic); err != nil {
+				return err
+			}
 		}
-		if cfg.Runner.Start, err = c.ask.choose("When should the runner start?", c.startHelp(), []option{
-			{"After every restart, by logging in to this Mac automatically", config.StartBoot},
-			{"When I log in", config.StartLogin},
-			{"Only when I start it", config.StartManual},
+		if cfg.Runner.Start, err = c.ask.Choose("When should the runner start?", c.startHelp(), []prompt.Option{
+			{Label: "After every restart, by logging in to this Mac automatically", Value: config.StartBoot},
+			{Label: "When I log in", Value: config.StartLogin},
+			{Label: "Only when I start it", Value: config.StartManual},
 		}, cfg.Runner.Start); err != nil {
 			return err
 		}
@@ -220,9 +231,9 @@ func (c command) askAll(cfg *config.Config, awakeSet, allowPublic bool) error {
 	if why := c.host.VMUnsupported(); why != "" {
 		fmt.Fprintf(c.out, "Jobs will run directly on this Mac, without core or memory limits: %s.\n", why)
 		cfg.RunIn = config.RunDirect
-	} else if cfg.RunIn, err = c.ask.choose("Where should jobs and agents run?", "macOS can only limit cores and memory inside a VM.", []option{
-		{"Directly on this Mac: can use Xcode, no core or memory limits", config.RunDirect},
-		{"In a Linux VM: you set the cores and memory, no Xcode", config.RunLinuxVM},
+	} else if cfg.RunIn, err = c.ask.Choose("Where should jobs and agents run?", "macOS can only limit cores and memory inside a VM.", []prompt.Option{
+		{Label: "Directly on this Mac: can use Xcode, no core or memory limits", Value: config.RunDirect},
+		{Label: "In a Linux VM: you set the cores and memory, no Xcode", Value: config.RunLinuxVM},
 	}, cfg.RunIn); err != nil {
 		return err
 	}
@@ -239,7 +250,7 @@ func (c command) askAll(cfg *config.Config, awakeSet, allowPublic bool) error {
 		if !awakeSet {
 			cfg.KeepAwake = true
 		}
-		cfg.KeepAwake, err = c.ask.confirm("Stop this Mac from sleeping?", "While it sleeps, no jobs or agents run.", cfg.KeepAwake)
+		cfg.KeepAwake, err = c.ask.Confirm("Stop this Mac from sleeping?", "While it sleeps, no jobs or agents run. Applies while it is plugged in and you are logged in.", cfg.KeepAwake)
 	}
 	return err
 }
@@ -253,7 +264,7 @@ func (c command) startHelp() string {
 }
 
 func (c command) number(title, help string, current int, validate func(int, host.Info) error) (int, error) {
-	s, err := c.ask.text(title, help, strconv.Itoa(current), func(s string) error {
+	s, err := c.ask.Text(title, help, strconv.Itoa(current), func(s string) error {
 		n, err := strconv.Atoi(strings.TrimSpace(s))
 		if err != nil {
 			return errors.New("enter a whole number")
@@ -342,7 +353,11 @@ func (c command) summary(cfg config.Config) {
 	line("Use", strings.Join(cfg.Uses, ", "))
 	line("Mac", cfg.Device)
 	if cfg.Runner != nil {
-		line("Repository", cfg.Runner.Repo)
+		repo := cfg.Runner.Repo
+		if repo == "" {
+			repo = "pick after logging in to GitHub"
+		}
+		line("Repository", repo)
 		line("Starts", map[string]string{
 			config.StartBoot:   "after every restart, with automatic login",
 			config.StartLogin:  "when you log in",
@@ -355,7 +370,7 @@ func (c command) summary(cfg config.Config) {
 		line("Runs in", "macOS directly, without core or memory limits")
 	}
 	if cfg.KeepAwake {
-		line("Sleep", "off")
+		line("Sleep", "off while plugged in and logged in")
 	} else {
 		line("Sleep", "unchanged")
 	}

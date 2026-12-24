@@ -4,6 +4,7 @@ go 1.27.1
 
 require (
 	github.com/charmbracelet/huh v1.0.1
+	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/term v0.49.0
 )
 

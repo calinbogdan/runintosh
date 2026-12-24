@@ -9,10 +9,20 @@ Sources: [runner reference](https://docs.github.com/en/actions/reference/runners
 - **Public repos are dangerous.** Anyone who can open a pull request may get code running on the Mac, and GitHub says self-hosted runners should almost never serve public repos. Check the target repo's visibility before registering.
 - **Linux-only jobs.** Docker container actions and service containers need a Linux runner, even when Docker is installed on the Mac.
 - **The service is a LaunchAgent.** `svc.sh` refuses to run under `sudo` and writes to `~/Library/LaunchAgents`, so the runner starts when its user logs in, not at boot. Surviving a reboot unattended needs automatic login, which FileVault blocks.
-- **Sleep takes the runner offline.** An always-on runner needs the Mac's sleep settings changed.
+- **Sleep takes the runner offline.** A LaunchAgent running `caffeinate -s` keeps the Mac awake on mains power without an administrator password, while its user is logged in. `pmset` needs the password.
 - **Registration tokens last one hour.** Creating one needs admin access to the repo (`repo` scope on a classic token). Fetch it at the moment of registration.
+- **Read a runner's labels from the API.** `config.sh --help` names different defaults from GitHub's docs.
+- **The registration token can stay off the command line**, where every process could read it: pass it as `ACTIONS_RUNNER_INPUT_TOKEN`.
 - **The runner updates itself.** With `--disableupdate`, GitHub stops assigning jobs unless it is updated within 63 days of a new release. A packaged runner version therefore goes stale; download the runner during setup.
 - **Ephemeral means one job, not a clean Mac.** `--ephemeral` and just-in-time runners deregister after a job, but files left on the disk remain.
+
+## GitHub login
+
+Source: `gh auth login --help`, [`gh` login source](https://github.com/cli/cli/blob/trunk/pkg/cmd/auth/shared/login_flow.go).
+
+- **Interactive `gh auth login` offers to change Git's settings.** With `GH_PROMPT_DISABLED=1` it skips that, but no longer opens the browser.
+- **`gh` runs Git during login.** On a Mac without the Command Line Tools that opens Apple's installer, so install the tools first.
+- **Current `gh auth logout` revokes the token**, not just the local copy.
 
 ## Sandcastle host
 

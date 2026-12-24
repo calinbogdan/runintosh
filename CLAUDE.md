@@ -16,7 +16,9 @@ Homebrew and a one-line install script are both supported install paths; keep th
 
 Jobs and agents run either **directly** on the Mac or in a **Linux VM**. Core and memory limits exist only for the VM.
 
-`runintosh init` only records choices. Commands that change the Mac read its saved config, and re-check the repo's visibility before registering a runner.
+`runintosh init` only records choices, then hands over to `setup`. Commands that change the Mac read its saved config, and re-check the repo's visibility before registering a runner. Whatever `setup` adds, `reset` removes.
+
+Jobs run as the Mac's user, so runintosh logs out of any GitHub login it created. Workflow files change only through a pull request.
 
 The first version runs sandboxes on the Mac only. Orchestrating remote sandboxes, such as Fly.io Sprites, is a possible later direction: leave room for it, build it when asked.
 
