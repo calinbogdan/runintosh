@@ -43,10 +43,9 @@ func Detect() (Info, error) {
 	}
 	// FileVault status only drives a warning, so failing to read it is not fatal.
 	fileVault, _ := output("fdesetup", "status")
-	virtualization, err := output("sysctl", "-n", "kern.hv_support")
-	if err != nil {
-		return Info{}, err
-	}
+	// Some Macs lack this setting, such as GitHub's macOS 15 runners. That also
+	// means no virtualization, so it must not stop init.
+	virtualization, _ := output("sysctl", "-n", "kern.hv_support")
 	return Info{
 		Virtualization: virtualization == "1",
 		MacOSMajor:     major,
@@ -77,7 +76,7 @@ func (i Info) MaxVMMemoryGB() int { return i.MemoryGB - 4 }
 func output(name string, args ...string) (string, error) {
 	out, err := exec.Command(name, args...).Output()
 	if err != nil {
-		return "", fmt.Errorf("running %s: %w", name, err)
+		return "", fmt.Errorf("running %s %s: %w", name, strings.Join(args, " "), err)
 	}
 	return strings.TrimSpace(string(out)), nil
 }
