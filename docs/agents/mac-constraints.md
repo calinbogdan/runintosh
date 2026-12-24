@@ -1,0 +1,41 @@
+# Mac constraints
+
+Limits imposed by GitHub, Sandcastle, Homebrew and macOS. Checked 2026-12-24; follow the source link before relying on a version or a limit.
+
+## Runner
+
+Sources: [runner reference](https://docs.github.com/en/actions/reference/runners/self-hosted-runners), [secure use](https://docs.github.com/en/actions/reference/security/secure-use), [REST API](https://docs.github.com/en/rest/actions/self-hosted-runners), [`svc.sh` template](https://github.com/actions/runner/blob/main/src/Misc/layoutbin/darwin.svc.sh.template).
+
+- **Public repos are dangerous.** Anyone who can open a pull request may get code running on the Mac, and GitHub says self-hosted runners should almost never serve public repos. Check the target repo's visibility before registering.
+- **Linux-only jobs.** Docker container actions and service containers need a Linux runner, even when Docker is installed on the Mac.
+- **The service is a LaunchAgent.** `svc.sh` refuses to run under `sudo` and writes to `~/Library/LaunchAgents`, so the runner starts when its user logs in, not at boot. Surviving a reboot unattended needs automatic login, which FileVault blocks.
+- **Sleep takes the runner offline.** An always-on runner needs the Mac's sleep settings changed.
+- **Registration tokens last one hour.** Creating one needs admin access to the repo (`repo` scope on a classic token). Fetch it at the moment of registration.
+- **The runner updates itself.** With `--disableupdate`, GitHub stops assigning jobs unless it is updated within 63 days of a new release. A packaged runner version therefore goes stale; download the runner during setup.
+- **Ephemeral means one job, not a clean Mac.** `--ephemeral` and just-in-time runners deregister after a job, but files left on the disk remain.
+
+## Sandcastle host
+
+Sources: [quick start](https://github.com/mattpocock/sandcastle/blob/main/docs/guide/quick-start.md), [Seatbelt guide](https://github.com/mattpocock/sandcastle/blob/main/docs/guide/guide-seatbelt.md).
+
+- **Seatbelt needs no Docker.** It is Sandcastle's recommended sandbox on macOS, ships with the OS, and needs macOS 14 or later.
+- **Sandcastle is installed per project**, as the npm dev dependency `@ai-hero/sandcastle`, then set up by `sandcastle init` in that repo. The host itself needs Git, Node and a coding agent such as Claude Code.
+- **Agent logins come from env vars.** The sandbox hides logins stored on the Mac; for Claude Code, `claude setup-token` produces the value for `CLAUDE_CODE_OAUTH_TOKEN` in `.sandcastle/.env`.
+- **Seatbelt sandboxes cannot nest.** Start Sandcastle outside any other Seatbelt sandbox.
+
+## Resource limits
+
+Sources: `man launchd.plist`, `man setrlimit`, [apple/container](https://github.com/apple/container).
+
+- **macOS cannot cap a direct job's cores or total memory.** launchd's `ResidentSetSize` is per process and only a hint when memory is tight; `ProcessType` lowers priority without setting a budget. Seatbelt has no CPU or memory options.
+- **The Linux VM is Apple's `container` tool.** It needs Apple silicon and macOS 26 or later, and its installer asks for an administrator password. Linux VMs cannot run Xcode.
+- **Untested:** the GitHub runner and Sandcastle inside an apple/container VM. Prove both before building on them.
+
+## Homebrew
+
+Sources: [installation](https://docs.brew.sh/Installation), [taps](https://docs.brew.sh/Taps), [acceptable formulae](https://docs.brew.sh/Acceptable-Formulae).
+
+- **A fresh Mac lacks Homebrew.** `brew install` only works once the user has installed it; the install script is the path for everyone else.
+- **Homebrew supports macOS 15 or later on Apple Silicon.** macOS 11 to 14 may work but is unsupported; Intel is Tier 3.
+- **Ship bottles or a cask.** Those install on Apple Silicon without Command Line Tools; building from source requires them.
+- **Our own tap** must be a repo named `homebrew-<name>`. The fully qualified `brew install <user>/<name>/runintosh` trusts only that formula, so document that form. `homebrew/core` additionally requires an open source licence and a stable tagged release.

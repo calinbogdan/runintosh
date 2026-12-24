@@ -1,0 +1,74 @@
+// Package host reports the facts about this Mac that limit what can be set up.
+package host
+
+import (
+	"fmt"
+	"os/exec"
+	"runtime"
+	"strconv"
+	"strings"
+)
+
+// Info describes a Mac.
+type Info struct {
+	MacOSMajor  int
+	Arch        string // GOARCH: "arm64" or "amd64"
+	CPUs        int
+	MemoryGB    int
+	FileVaultOn bool
+}
+
+// Detect reads the current Mac's details.
+func Detect() (Info, error) {
+	if runtime.GOOS != "darwin" {
+		return Info{}, fmt.Errorf("runintosh only runs on macOS")
+	}
+	version, err := output("sw_vers", "-productVersion")
+	if err != nil {
+		return Info{}, err
+	}
+	major, err := strconv.Atoi(strings.SplitN(version, ".", 2)[0])
+	if err != nil {
+		return Info{}, fmt.Errorf("unexpected macOS version %q", version)
+	}
+	mem, err := output("sysctl", "-n", "hw.memsize")
+	if err != nil {
+		return Info{}, err
+	}
+	bytes, err := strconv.ParseInt(mem, 10, 64)
+	if err != nil {
+		return Info{}, fmt.Errorf("unexpected memory size %q", mem)
+	}
+	// FileVault status only drives a warning, so failing to read it is not fatal.
+	fileVault, _ := output("fdesetup", "status")
+	return Info{
+		MacOSMajor:  major,
+		Arch:        runtime.GOARCH,
+		CPUs:        runtime.NumCPU(),
+		MemoryGB:    int(bytes >> 30),
+		FileVaultOn: strings.Contains(fileVault, "FileVault is On"),
+	}, nil
+}
+
+// VMUnsupported explains why this Mac cannot run Apple's container tool, or
+// returns "" if it can.
+func (i Info) VMUnsupported() string {
+	switch {
+	case i.Arch != "arm64":
+		return "a Linux VM needs a Mac with Apple silicon"
+	case i.MacOSMajor < 26:
+		return fmt.Sprintf("a Linux VM needs macOS 26 or later; this Mac has macOS %d", i.MacOSMajor)
+	}
+	return ""
+}
+
+// MaxVMMemoryGB is the most a VM may use, keeping 4 GB back for macOS.
+func (i Info) MaxVMMemoryGB() int { return i.MemoryGB - 4 }
+
+func output(name string, args ...string) (string, error) {
+	out, err := exec.Command(name, args...).Output()
+	if err != nil {
+		return "", fmt.Errorf("running %s: %w", name, err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
