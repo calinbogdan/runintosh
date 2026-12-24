@@ -14,7 +14,7 @@ curl -fsSL https://raw.githubusercontent.com/calinbogdan/runintosh/main/install.
 
 It installs `runintosh` in `~/.local/bin`, adds that folder to your `PATH` if needed, and starts `runintosh init`. You don't need an administrator password, Homebrew or developer tools.
 
-Run the same command again to update. Your saved answers are kept.
+To update later, run `runintosh update`. Your saved answers and your runner are kept. On v0.2.0 or older, run the install command again instead.
 
 **Requirements:** macOS 13 or later, on Apple silicon or Intel. Setting core and memory limits needs Apple silicon and macOS 26 or later.
 

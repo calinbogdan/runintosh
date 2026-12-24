@@ -60,4 +60,5 @@ jobs:
         run: |
           curl -fsSL https://raw.githubusercontent.com/calinbogdan/runintosh/main/install.sh | bash
           [ "$("$HOME/.local/bin/runintosh" --version)" = "runintosh $TAG" ]
+          "$HOME/.local/bin/runintosh" update | grep -q "up to date"
       - run: test/smoke.sh "$HOME/.local/bin/runintosh"

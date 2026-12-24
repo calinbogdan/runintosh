@@ -12,7 +12,7 @@ It is for people, mostly developers, setting up one of two Macs:
 
 Users are comfortable in a terminal, but a fresh Mac has no Homebrew, Node, `gh` or Xcode Command Line Tools. runintosh installs or guides the user through each missing prerequisite itself.
 
-Homebrew and a one-line install script are both supported install paths; keep them equivalent.
+Homebrew and a one-line install script are both supported install paths; keep them equivalent. `runintosh update` must pick the same release as `install.sh`, and leave Homebrew installs to Homebrew.
 
 Jobs and agents run either **directly** on the Mac or in a **Linux VM**. Core and memory limits exist only for the VM.
 

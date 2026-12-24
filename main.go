@@ -11,6 +11,7 @@ import (
 
 	"github.com/calinbogdan/runintosh/internal/initcmd"
 	"github.com/calinbogdan/runintosh/internal/setup"
+	"github.com/calinbogdan/runintosh/internal/update"
 )
 
 // version is set when a release is built.
@@ -24,6 +25,7 @@ Usage:
   runintosh workflows  Move workflow jobs to this Mac, through a pull request
   runintosh start      Run the runner in this window, if you chose to start it yourself
   runintosh reset      Undo setup and delete your saved choices
+  runintosh update     Update runintosh to the newest release
   runintosh --version  Show the installed version
 
 Add --help to a command for its flags.
@@ -63,6 +65,8 @@ func main() {
 		exit(setup.Start(ctx, args, os.Stdout, syscall.Exec))
 	case "reset":
 		exit(setup.Reset(ctx, args, os.Stdout))
+	case "update":
+		exit(update.Run(ctx, args, version, os.Stdout))
 	case "version", "--version":
 		fmt.Println("runintosh", version)
 	case "help", "-h", "--help":
@@ -81,7 +85,7 @@ func exit(err error) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(130)
 	case errors.Is(err, context.Canceled):
-		fmt.Fprintln(os.Stderr, "Stopped part way. To finish, run the command again; to undo, run: runintosh reset")
+		fmt.Fprintln(os.Stderr, "Stopped part way. To finish, run the command again.")
 		os.Exit(130)
 	}
 	fmt.Fprintln(os.Stderr, "Error:", err)
