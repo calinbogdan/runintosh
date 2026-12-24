@@ -75,6 +75,7 @@ func (t tail) read(path string, line func(string)) {
 type history struct {
 	tail  tail
 	first string // the oldest log worth reading
+	keep  int    // how many finished jobs to remember; 0 means all
 	// open is the job that started last, if it hasn't ended.
 	open *Finished
 	done []Finished
@@ -86,7 +87,7 @@ func (h *history) update(dir string) {
 	files := logFiles(dir, listenerLog)
 	if h.tail == nil {
 		h.tail = tail{}
-		h.first = firstUseful(files)
+		h.first = firstUseful(files, h.keep)
 	}
 	for _, f := range files {
 		if f >= h.first {
@@ -97,13 +98,16 @@ func (h *history) update(dir string) {
 
 // firstUseful finds where to start for the newest jobs, as there can be a
 // month of logs.
-func firstUseful(files []string) string {
+func firstUseful(files []string, keep int) string {
+	if keep == 0 {
+		return ""
+	}
 	found := 0
 	for i := len(files) - 1; i >= 0; i-- {
 		data, _ := os.ReadFile(files[i])
 		found += bytes.Count(data, []byte(" completed with result: "))
 		// More than needed, because the oldest job may have started a file earlier.
-		if found > keepFinished {
+		if found > keep {
 			return files[i]
 		}
 	}
@@ -111,6 +115,9 @@ func firstUseful(files []string) string {
 }
 
 func (h *history) line(l string) {
+	if !strings.Contains(l, "WRITE LINE: ") {
+		return // most lines; the pattern is slow over a month of logs
+	}
 	m := listenerLine.FindStringSubmatch(l)
 	if m == nil {
 		return
@@ -134,7 +141,9 @@ func (h *history) line(l string) {
 		h.open = nil
 	}
 	h.done = append(h.done, job)
-	h.done = h.done[max(0, len(h.done)-keepFinished):]
+	if h.keep > 0 {
+		h.done = h.done[max(0, len(h.done)-h.keep):]
+	}
 }
 
 // worker follows the log of one Runner.Worker, the process that runs one job.
@@ -143,6 +152,8 @@ type worker struct {
 	started time.Time
 	tail    tail
 	job     Job
+	// The workflow's file name and the job's key in it.
+	workflow, id string
 	// message collects the job's description while reading it; nil otherwise.
 	message []byte
 }
@@ -187,6 +198,7 @@ func (w *worker) line(l string) {
 func (w *worker) describe(message []byte) {
 	var m struct {
 		JobDisplayName string
+		Variables      map[string]json.RawMessage
 		ContextData    struct {
 			GitHub struct {
 				D []struct {
@@ -207,6 +219,7 @@ func (w *worker) describe(message []byte) {
 		}
 	}
 	w.job.Name = m.JobDisplayName
+	w.workflow, w.id = workflowFile(github["workflow_ref"]), jobKey(m.Variables)
 	w.job.Repo = github["repository"]
 	w.job.Workflow = github["workflow"]
 	// For a pull request, ref_name is a merge ref such as 12/merge.

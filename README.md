@@ -35,7 +35,7 @@ To run just one part again:
 | `runintosh workflows` | Move workflow jobs to this Mac |
 | `runintosh start` | Run jobs in this window, if you chose to start the runner yourself |
 | `runintosh status` | Watch this Mac's runners and jobs live |
-| `runintosh reset` | Undo the setup and delete your answers |
+| `runintosh reset` | Undo the setup and delete your answers and job history |
 
 ## Watch your jobs
 
@@ -44,10 +44,22 @@ To run just one part again:
 - **Running jobs:** name, workflow, branch, current step, time so far, and CPU and memory use
 - **Finished jobs:** the last 3, with their result and how long they took
 - **This Mac:** CPU, memory and free disk space
+- **GitHub Actions equivalent:** what this Mac's jobs would have cost on GitHub's own runners, this month and in all
+- **Running time:** how much less, or more, time this month's jobs took here than on GitHub
 
 It doesn't need a GitHub login. To print the status once instead, run `runintosh status --once`.
 
 100% CPU means every core is busy. The details come from the runner's own log files, which GitHub can change, so some may show as "unknown" after the runner updates itself.
+
+### How the comparison works
+
+- **Price:** GitHub's list price for the runner each job used before it moved, with each job rounded up to a whole minute. If that runner isn't known, the total uses the standard macOS price and is marked as an estimate.
+- **Minutes:** GitHub's usual time for the job, if it succeeded at least 3 times there before. Otherwise, and for jobs that fail or are cancelled, the time it took on this Mac.
+- **Not included:** the free usage in your GitHub plan, so your real bill may have been lower. Running time leaves out how long jobs wait to start.
+
+The runner deletes its logs after 30 days, so `runintosh setup` adds a login item that records finished jobs every hour. If you start the runner yourself, `runintosh start` and `runintosh status` record them instead.
+
+If you set up your runner with an older version, run `runintosh setup` again to add the login item and look up how your jobs ran on GitHub. Prices are built in, so a price change on GitHub arrives with a `runintosh` update, and applies to jobs recorded from then on.
 
 ## Good to know
 

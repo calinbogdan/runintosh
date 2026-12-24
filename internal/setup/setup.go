@@ -45,6 +45,8 @@ type mac interface {
 	OpenLoginSettings()
 	KeepAwake(on bool) error
 	KeepsAwake() bool
+	// RecordJobs adds or removes the login item that records finished jobs.
+	RecordJobs(on bool) error
 }
 
 type command struct {
@@ -151,6 +153,10 @@ func (c command) setup(args []string) error {
 		if current, err = c.setUpRunners(&cfg, *path, current, *allowPublic, *yes); err != nil {
 			return err
 		}
+		c.learnUnknown(cfg.Runner.Repo)
+		if err := c.mac.RecordJobs(cfg.Runner.Start != config.StartManual); err != nil {
+			return fmt.Errorf("changing whether a login item records jobs: %w", err)
+		}
 	}
 	if cfg.KeepAwake != c.mac.KeepsAwake() {
 		if err := c.mac.KeepAwake(cfg.KeepAwake); err != nil {
@@ -212,6 +218,7 @@ func (c command) plan(cfg config.Config, current []*runner.Runner) {
 			c.printf("  • leave starting to you")
 		} else {
 			c.printf("  • start now and whenever you log in to this Mac")
+			c.printf("  • add a login item that records finished jobs every hour, to show what they'd cost on GitHub")
 		}
 	}
 	if cfg.KeepAwake {
@@ -269,6 +276,7 @@ func (c command) setUpRunners(cfg *config.Config, path string, current []*runner
 		if err := c.unregister(extra); err != nil {
 			return nil, err
 		}
+		c.record() // their logs go with them
 		for _, r := range extra {
 			if err := c.removeFromMac(r); err != nil {
 				return nil, err

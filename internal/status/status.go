@@ -1,5 +1,6 @@
-// Package status shows what this Mac's runners are doing. It only reads the
-// runners' files and the process list, so it needs no GitHub login.
+// Package status shows what this Mac's runners are doing, and records the jobs
+// they finish. It reads only the runners' files and the process list, so it
+// needs no GitHub login.
 package status
 
 import (
@@ -15,6 +16,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/calinbogdan/runintosh/internal/config"
+	"github.com/calinbogdan/runintosh/internal/ledger"
 	"github.com/calinbogdan/runintosh/internal/prompt"
 	"github.com/calinbogdan/runintosh/internal/runner"
 )
@@ -45,6 +47,8 @@ type Snapshot struct {
 	Mac      Mac
 	Runners  []Runner
 	Finished []Finished // newest first
+	// Savings is nil if the history can't be read.
+	Savings *ledger.Summary
 }
 
 // collector takes snapshots, remembering how far it has read each log.
@@ -55,6 +59,8 @@ type collector struct {
 	processes func(context.Context) ([]process, error)
 	history   map[string]*history // by runner folder
 	workers   map[string]*worker
+	ledger    *ledger.Ledger
+	recorded  Finished // the newest finished job when the ledger was read
 }
 
 func newCollector(dataDir string) *collector {
@@ -80,7 +86,7 @@ func (c *collector) snapshot(ctx context.Context) (Snapshot, error) {
 	for _, r := range runners {
 		h := c.history[r.Dir]
 		if h == nil {
-			h = &history{}
+			h = &history{keep: keepFinished}
 			c.history[r.Dir] = h
 		}
 		h.update(r.Dir)
@@ -103,6 +109,20 @@ func (c *collector) snapshot(ctx context.Context) (Snapshot, error) {
 	}
 	slices.SortStableFunc(s.Finished, func(a, b Finished) int { return b.Ended.Compare(a.Ended) })
 	s.Finished = s.Finished[:min(keepFinished, len(s.Finished))]
+	// Reading every log is slow, so only do it when a job has finished.
+	var newest Finished
+	if len(s.Finished) > 0 {
+		newest = s.Finished[0]
+	}
+	if c.ledger == nil || c.recorded != newest {
+		if l, err := Record(c.dataDir); err == nil {
+			c.ledger, c.recorded = l, newest
+		}
+	}
+	if c.ledger != nil {
+		sum := c.ledger.Summary(s.At.Local())
+		s.Savings = &sum
+	}
 	return s, nil
 }
 
