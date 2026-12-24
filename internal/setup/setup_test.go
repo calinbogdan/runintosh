@@ -226,10 +226,12 @@ uninstall) rm "$plist" .service;;
 esac
 `,
 		"run.sh": `#!/bin/bash
-trap 'echo stopping; exit 0' INT
+# Wait in the background: bash can miss a Ctrl+C that arrives as a foreground command ends.
+sleep 60 & child=$!
+trap 'echo stopping; kill $child; exit 0' INT
 echo "listening, secret=$SECRET"
 touch ready
-while :; do sleep 0.05; done
+wait
 `,
 	} {
 		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(text))}); err != nil {
