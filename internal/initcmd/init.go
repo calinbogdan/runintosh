@@ -23,7 +23,9 @@ import (
 var (
 	// ErrCancelled means the user backed out and nothing was saved.
 	ErrCancelled = errors.New("cancelled; nothing was saved")
-	errNoUse     = errors.New("choose at least one")
+	// ErrNotReset means the user backed out of reset.
+	ErrNotReset = errors.New("cancelled; your saved choices are unchanged")
+	errNoUse    = errors.New("choose at least one")
 )
 
 type command struct {
@@ -40,10 +42,12 @@ func Run(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	c := command{host: h, ask: terminal{}, isPublic: repoIsPublic, out: out, isTTY: func() bool {
-		return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
-	}}
+	c := command{host: h, ask: terminal{}, isPublic: repoIsPublic, isTTY: stdioIsTerminal, out: out}
 	return c.run(args)
+}
+
+func stdioIsTerminal() bool {
+	return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
 }
 
 func (c command) run(args []string) error {

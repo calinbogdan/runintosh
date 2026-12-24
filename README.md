@@ -24,6 +24,14 @@ Run the same command again to update. Your saved answers are kept.
 runintosh init
 ```
 
+## Start again
+
+```sh
+runintosh reset
+```
+
+This deletes your saved answers, so the next `runintosh init` starts from scratch. `runintosh` stays installed.
+
 ## Uninstall
 
 ```sh

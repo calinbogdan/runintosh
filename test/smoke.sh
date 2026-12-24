@@ -86,5 +86,12 @@ equals uses.0 "$(saved uses.0)" sandcastle
 equals device "$(saved device)" personal
 pass "interactive prompts"
 
+if "$bin" reset >/dev/null 2>&1 </dev/null; then fail "reset did not ask first"; fi
+[ -e "$config" ] || fail "reset deleted the config without confirmation"
+"$bin" reset --yes >/dev/null
+[ ! -e "$config" ] || fail "reset kept the config"
+"$bin" reset --yes | grep -q "Nothing to reset" || fail "a second reset should find nothing"
+pass "reset"
+
 [ "$before" = "$(mac_state)" ] || fail "init changed sleep settings or launch agents"
 pass "the Mac's settings are unchanged"
