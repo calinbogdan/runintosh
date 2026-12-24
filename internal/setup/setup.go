@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/calinbogdan/runintosh/internal/config"
+	"github.com/calinbogdan/runintosh/internal/download"
 	"github.com/calinbogdan/runintosh/internal/github"
 	"github.com/calinbogdan/runintosh/internal/prompt"
 	"github.com/calinbogdan/runintosh/internal/runner"
@@ -81,8 +82,6 @@ func Run(ctx context.Context, args []string, out io.Writer) error {
 	return c.setup(args)
 }
 
-func (c command) runnerDir() string { return filepath.Join(c.dataDir, "runner") }
-
 func (c command) printf(format string, args ...any) { fmt.Fprintf(c.out, format+"\n", args...) }
 
 // confirm asks a yes/no question. Backing out counts as no.
@@ -124,15 +123,15 @@ func (c command) setup(args []string) error {
 		return errors.New("nothing to set up")
 	}
 
-	current, err := runner.Load(c.runnerDir())
+	current, err := runner.LoadAll(c.dataDir)
 	if err != nil {
 		return err
 	}
-	if current != nil && (!cfg.RunnerHere() || cfg.Runner.Repo != "" && !strings.EqualFold(current.Repo, cfg.Runner.Repo)) {
-		return fmt.Errorf("this Mac already runs jobs for %s. Remove that runner with: runintosh reset", current.Repo)
-	}
-	if current != nil && cfg.Runner.Repo == "" {
-		cfg.Runner.Repo = current.Repo
+	for _, r := range current {
+		if !cfg.RunnerHere() || cfg.Runner.Repo != "" && !strings.EqualFold(r.Repo, cfg.Runner.Repo) {
+			return fmt.Errorf("this Mac already runs jobs for %s. Remove that runner with: runintosh reset", r.Repo)
+		}
+		cfg.Runner.Repo = r.Repo
 	}
 
 	c.plan(cfg, current)
@@ -149,7 +148,7 @@ func (c command) setup(args []string) error {
 
 	defer c.gh.Close()
 	if cfg.RunnerHere() {
-		if current, err = c.setUpRunner(&cfg, *path, current, *allowPublic, *yes); err != nil {
+		if current, err = c.setUpRunners(&cfg, *path, current, *allowPublic, *yes); err != nil {
 			return err
 		}
 	}
@@ -161,7 +160,7 @@ func (c command) setup(args []string) error {
 	if cfg.KeepAwake {
 		c.printf("✓ This Mac stays awake while it is plugged in and you are logged in")
 	}
-	if current == nil {
+	if len(current) == 0 {
 		return nil
 	}
 	c.afterRunner(cfg)
@@ -188,23 +187,31 @@ func (c command) setup(args []string) error {
 	return nil
 }
 
-func (c command) plan(cfg config.Config, current *runner.Runner) {
+func (c command) plan(cfg config.Config, current []*runner.Runner) {
 	c.printf("\nrunintosh will:")
 	if cfg.RunnerHere() {
 		repo := cfg.Runner.Repo
 		if repo == "" {
 			repo = "a private repository you pick"
 		}
-		if current == nil {
-			c.printf("  • log in to GitHub in your browser, unless you already are")
-			c.printf("  • download GitHub's runner and register it for %s", repo)
+		want := cfg.Runner.Count()
+		if len(current) > 0 {
+			c.printf("  • keep %s already registered for %s", runners(min(len(current), want)), repo)
 		} else {
-			c.printf("  • keep the runner already registered for %s", repo)
+			c.printf("  • log in to GitHub in your browser, unless you already are")
+		}
+		if more := want - len(current); more > 0 {
+			c.printf("  • download GitHub's runner and register %s for %s", runners(more), repo)
+		} else if more < 0 {
+			c.printf("  • remove %s, including any files their jobs left", runners(-more))
+		}
+		if want > 1 {
+			c.printf("    Each runner takes one job at a time, so up to %d jobs run at once.", want)
 		}
 		if cfg.Runner.Start == config.StartManual {
-			c.printf("  • leave starting it to you")
+			c.printf("  • leave starting to you")
 		} else {
-			c.printf("  • start it now and whenever you log in to this Mac")
+			c.printf("  • start now and whenever you log in to this Mac")
 		}
 	}
 	if cfg.KeepAwake {
@@ -216,7 +223,14 @@ func (c command) plan(cfg config.Config, current *runner.Runner) {
 	c.printf("To undo all of it, run: runintosh reset\n")
 }
 
-func (c command) setUpRunner(cfg *config.Config, path string, r *runner.Runner, allowPublic, yes bool) (*runner.Runner, error) {
+func runners(n int) string {
+	if n == 1 {
+		return "1 runner"
+	}
+	return fmt.Sprintf("%d runners", n)
+}
+
+func (c command) setUpRunners(cfg *config.Config, path string, current []*runner.Runner, allowPublic, yes bool) ([]*runner.Runner, error) {
 	// First, because gh looks for Git, and without the tools that opens Apple's installer.
 	if err := c.developerTools(yes); err != nil {
 		return nil, err
@@ -224,55 +238,72 @@ func (c command) setUpRunner(cfg *config.Config, path string, r *runner.Runner, 
 	if err := c.logIn(yes); err != nil {
 		return nil, err
 	}
-	if r == nil {
-		if cfg.Runner.Repo == "" {
-			if yes {
-				return nil, errors.New("choose a repository first: runintosh init --repo owner/name")
-			}
-			repo, err := c.pickRepo()
-			if err != nil {
-				return nil, err
-			}
-			cfg.Runner.Repo = repo
-			if err := config.Save(path, *cfg); err != nil {
-				return nil, err
-			}
+	if cfg.Runner.Repo == "" {
+		if yes {
+			return nil, errors.New("choose a repository first: runintosh init --repo owner/name")
+		}
+		repo, err := c.pickRepo()
+		if err != nil {
+			return nil, err
+		}
+		cfg.Runner.Repo = repo
+		if err := config.Save(path, *cfg); err != nil {
+			return nil, err
 		}
 	}
 	if err := c.checkRepo(cfg.Runner.Repo, allowPublic); err != nil {
 		return nil, err
 	}
-	if r != nil {
+	for _, r := range current {
+		if r.Running() && !r.HasService() {
+			return nil, errors.New("the runner is running in another window; stop it there with Ctrl+C, then run setup again")
+		}
 		// Someone may have removed it on GitHub, where it would never get a job.
 		if _, err := c.onGitHub(r); err != nil {
 			return nil, err
 		}
-	} else {
-		var err error
-		if r, err = c.register(cfg.Runner.Repo); err != nil {
-			return nil, err
-		}
-		c.printf("✓ Registered the runner %s for %s", r.Name, r.Repo)
 	}
 
-	if cfg.Runner.Start == config.StartManual {
-		if err := r.RemoveService(c.ctx); err != nil {
+	if want := cfg.Runner.Count(); len(current) > want {
+		extra := current[want:]
+		if err := c.unregister(extra); err != nil {
 			return nil, err
 		}
-		return r, nil
+		for _, r := range extra {
+			if err := c.removeFromMac(r); err != nil {
+				return nil, err
+			}
+			c.printf("✓ Removed the runner %s", r.Name)
+		}
+		current = current[:want]
+	} else if len(current) < want {
+		added, err := c.register(cfg.Runner.Repo, want-len(current))
+		if err != nil {
+			return nil, err
+		}
+		current = append(current, added...)
 	}
-	if r.Running() && !r.HasService() {
-		return nil, errors.New("the runner is running in another window; stop it there with Ctrl+C, then run setup again")
+
+	for _, r := range current {
+		if cfg.Runner.Start == config.StartManual {
+			if err := r.RemoveService(c.ctx); err != nil {
+				return nil, err
+			}
+		} else if err := r.AddService(c.ctx); err != nil {
+			return nil, err
+		}
 	}
-	if err := r.AddService(c.ctx); err != nil {
-		return nil, err
+	if cfg.Runner.Start == config.StartManual {
+		return current, nil
 	}
-	c.printf("Waiting for the runner to connect to GitHub...")
-	if err := c.waitOnline(r); err != nil {
-		return nil, err
+	c.printf("Waiting to connect to GitHub...")
+	for _, r := range current {
+		if err := c.waitOnline(r); err != nil {
+			return nil, err
+		}
 	}
-	c.printf("✓ The runner is online and ready for jobs")
-	return r, nil
+	c.printf("✓ %s online and ready for jobs", runners(len(current)))
+	return current, nil
 }
 
 func (c command) developerTools(yes bool) error {
@@ -361,26 +392,32 @@ func (c command) checkRepo(name string, allowPublic bool) error {
 
 var notNameSafe = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 
-func (c command) register(repo string) (*runner.Runner, error) {
-	type download struct {
+// register adds n runners for the repository, in the first free folders.
+func (c command) register(repo string, n int) ([]*runner.Runner, error) {
+	type release struct {
 		OS           string
 		Architecture string
 		URL          string `json:"download_url"`
 		SHA256       string `json:"sha256_checksum"`
 	}
-	var downloads []download
+	var downloads []release
 	if err := c.gh.API("GET", "repos/"+repo+"/actions/runners/downloads", nil, &downloads); err != nil {
 		return nil, err
 	}
 	arch := map[string]string{"arm64": "arm64", "amd64": "x64"}[runtime.GOARCH]
-	i := slices.IndexFunc(downloads, func(d download) bool {
+	i := slices.IndexFunc(downloads, func(d release) bool {
 		return d.OS == "osx" && d.Architecture == arch && d.SHA256 != ""
 	})
 	if i < 0 {
 		return nil, errors.New("GitHub has no runner download for this Mac")
 	}
 	c.printf("Downloading GitHub's runner...")
-	if err := runner.Install(c.ctx, downloads[i].URL, downloads[i].SHA256, c.runnerDir()); err != nil {
+	if err := os.MkdirAll(c.dataDir, 0o700); err != nil {
+		return nil, err
+	}
+	archive := filepath.Join(c.dataDir, "runner.tar.gz")
+	defer os.Remove(archive)
+	if err := download.File(c.ctx, downloads[i].URL, downloads[i].SHA256, archive); err != nil {
 		return nil, err
 	}
 
@@ -388,25 +425,45 @@ func (c command) register(repo string) (*runner.Runner, error) {
 	if err != nil {
 		return nil, err
 	}
-	taken := func(name string) bool {
-		return slices.ContainsFunc(existing, func(r github.Runner) bool { return strings.EqualFold(r.Name, name) })
+	taken := map[string]bool{}
+	for _, r := range existing {
+		taken[strings.ToLower(r.Name)] = true
 	}
 	base := strings.Trim(notNameSafe.ReplaceAllString(c.mac.Hostname(), "-"), "-")
 	if base == "" {
 		base = "mac"
 	}
 	base = base[:min(len(base), 50)]
-	name := base
-	for n := 2; taken(name); n++ {
-		name = fmt.Sprintf("%s-%d", base, n)
-	}
 
-	// Tokens last an hour, so ask only now.
-	var token struct{ Token string }
-	if err := c.gh.API("POST", "repos/"+repo+"/actions/runners/registration-token", nil, &token); err != nil {
-		return nil, err
+	var added []*runner.Runner
+	for slot := 1; len(added) < n; slot++ {
+		dir := runner.Dir(c.dataDir, slot)
+		if r, err := runner.Load(dir); err != nil {
+			return nil, err
+		} else if r != nil {
+			continue
+		}
+		name := base
+		for i := 2; taken[strings.ToLower(name)]; i++ {
+			name = fmt.Sprintf("%s-%d", base, i)
+		}
+		taken[strings.ToLower(name)] = true
+		if err := runner.Install(c.ctx, archive, dir); err != nil {
+			return nil, err
+		}
+		// Tokens last an hour, so ask only now.
+		var token struct{ Token string }
+		if err := c.gh.API("POST", "repos/"+repo+"/actions/runners/registration-token", nil, &token); err != nil {
+			return nil, err
+		}
+		r, err := runner.Register(c.ctx, dir, repo, token.Token, name)
+		if err != nil {
+			return nil, err
+		}
+		c.printf("✓ Registered the runner %s for %s", r.Name, r.Repo)
+		added = append(added, r)
 	}
-	return runner.Register(c.ctx, c.runnerDir(), repo, token.Token, name)
+	return added, nil
 }
 
 // onGitHub finds this Mac's runner on GitHub.
@@ -458,41 +515,6 @@ func (c command) afterRunner(cfg config.Config) {
 	if c.gh.KeptLogin() {
 		c.printf("You were already logged in to gh, so jobs on this Mac could use that login too.")
 	}
-}
-
-// Start executes `runintosh start`, which becomes the runner until Ctrl+C.
-func Start(ctx context.Context, args []string, out io.Writer, execve func(string, []string, []string) error) error {
-	c, err := newCommand(ctx, out)
-	if err != nil {
-		return err
-	}
-	if len(args) > 0 {
-		if slices.Contains([]string{"-h", "-help", "--help"}, args[0]) {
-			c.printf("Run the runner in this window until you press Ctrl+C.\n\nUsage: runintosh start")
-			return nil
-		}
-		return fmt.Errorf("unexpected argument %q", args[0])
-	}
-	r, err := runner.Load(c.runnerDir())
-	if err != nil {
-		return err
-	}
-	if r == nil {
-		return errors.New("this Mac has no runner yet; run: runintosh setup")
-	}
-	if r.Running() {
-		c.printf("The runner is already running.")
-		return nil
-	}
-	if r.HasService() {
-		if err := r.AddService(c.ctx); err != nil {
-			return err
-		}
-		c.printf("Started the runner in the background.")
-		return nil
-	}
-	c.printf("Running jobs for %s. Press Ctrl+C to stop.", r.Repo)
-	return execve(r.Command())
 }
 
 // parse reads the flags and fills in the default config path.

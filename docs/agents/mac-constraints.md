@@ -14,6 +14,7 @@ Sources: [runner reference](https://docs.github.com/en/actions/reference/runners
 - **Read a runner's labels from the API.** `config.sh --help` names different defaults from GitHub's docs.
 - **The registration token can stay off the command line**, where every process could read it: pass it as `ACTIONS_RUNNER_INPUT_TOKEN`.
 - **The runner updates itself.** With `--disableupdate`, GitHub stops assigning jobs unless it is updated within 63 days of a new release. A packaged runner version therefore goes stale; download the runner during setup.
+- **One runner takes one job at a time.** There is no setting for more: each extra job at once needs another runner in its own folder, with its own registration and service.
 - **Ephemeral means one job, not a clean Mac.** `--ephemeral` and just-in-time runners deregister after a job, but files left on the disk remain.
 
 ## GitHub login

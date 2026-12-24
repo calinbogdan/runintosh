@@ -39,22 +39,23 @@ func (c command) workflows(args []string) error {
 	if err := parse(fs, args, nil); err != nil {
 		return err
 	}
-	r, err := runner.Load(c.runnerDir())
+	all, err := runner.LoadAll(c.dataDir)
 	if err != nil {
 		return err
 	}
-	if r == nil {
+	if len(all) == 0 {
 		return errors.New("this Mac has no runner yet; run: runintosh setup")
 	}
 	if !c.isTTY() {
 		return errors.New("workflows needs a terminal, so you can review the changes")
 	}
 	defer c.gh.Close()
-	return c.moveJobs(r, *allowPublic)
+	return c.moveJobs(all, *allowPublic)
 }
 
 // moveJobs lets the user pick jobs, shows the edits and opens a pull request.
-func (c command) moveJobs(r *runner.Runner, allowPublic bool) error {
+func (c command) moveJobs(all []*runner.Runner, allowPublic bool) error {
+	r := all[0] // the others have the same repository and labels
 	if err := c.logIn(false); err != nil {
 		return err
 	}
@@ -139,7 +140,7 @@ func (c command) moveJobs(r *runner.Runner, allowPublic bool) error {
 	if err := c.gh.LogIn(github.ScopeWorkflow); err != nil {
 		return err
 	}
-	url, err := c.openPullRequest(r, repo.DefaultBranch, commit, edited, chosen, labels)
+	url, err := c.openPullRequest(r, len(all), repo.DefaultBranch, commit, edited, chosen, labels)
 	if err != nil {
 		return err
 	}
@@ -239,7 +240,7 @@ func (c command) chooseJobs(jobs []workflow.Job) ([]workflow.Job, error) {
 	return chosen, nil
 }
 
-func (c command) openPullRequest(r *runner.Runner, base, commit string, edited map[string]string, jobs []workflow.Job, labels []string) (string, error) {
+func (c command) openPullRequest(r *runner.Runner, atOnce int, base, commit string, edited map[string]string, jobs []workflow.Job, labels []string) (string, error) {
 	repo := "repos/" + r.Repo
 	type entry struct {
 		Path    string `json:"path"`
@@ -280,7 +281,7 @@ func (c command) openPullRequest(r *runner.Runner, base, commit string, edited m
 		URL string `json:"html_url"`
 	}
 	if err := c.gh.API("POST", repo+"/pulls", map[string]any{
-		"title": title, "head": branch, "base": base, "body": pullRequestBody(r, jobs, labels),
+		"title": title, "head": branch, "base": base, "body": pullRequestBody(r, atOnce, jobs, labels),
 	}, &pr); err != nil {
 		_ = c.gh.API("DELETE", repo+"/git/refs/heads/"+branch, nil, nil)
 		return "", err
@@ -288,7 +289,7 @@ func (c command) openPullRequest(r *runner.Runner, base, commit string, edited m
 	return pr.URL, nil
 }
 
-func pullRequestBody(r *runner.Runner, jobs []workflow.Job, labels []string) string {
+func pullRequestBody(r *runner.Runner, atOnce int, jobs []workflow.Job, labels []string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Moves these jobs to self-hosted runners labelled `%s`, such as `%s`:\n\n", strings.Join(labels, ", "), r.Name)
 	for _, j := range jobs {
@@ -298,14 +299,18 @@ func pullRequestBody(r *runner.Runner, jobs []workflow.Job, labels []string) str
 		}
 		b.WriteString("\n")
 	}
-	b.WriteString(`
+	limit := "one job at a time"
+	if atOnce > 1 {
+		limit = fmt.Sprintf("up to %d jobs at once", atOnce)
+	}
+	fmt.Fprintf(&b, `
 - **If the Mac is off or asleep, these jobs wait.** They don't fall back to GitHub's runners.
-- One runner takes one job at a time, so jobs may queue.
+- This Mac runs %s, so jobs may queue.
 - Files left by a job stay on the Mac for the next one.
 
 To go back, revert this pull request.
 
 Opened with [runintosh](https://github.com/calinbogdan/runintosh).
-`)
+`, limit)
 	return b.String()
 }

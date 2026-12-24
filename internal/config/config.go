@@ -46,7 +46,13 @@ type Runner struct {
 	// Repo is empty until setup picks it from the user's repositories.
 	Repo  string `json:"repo,omitempty"`
 	Start string `json:"start"`
+	// Jobs is how many jobs may run at once. GitHub's runner takes one at a
+	// time, so setup registers this many. Configs from before v0.2.2 lack it.
+	Jobs int `json:"jobs,omitempty"`
 }
+
+// Count is how many runners to register.
+func (r Runner) Count() int { return max(1, r.Jobs) }
 
 type VM struct {
 	CPUs     int `json:"cpus"`
@@ -79,6 +85,14 @@ var repoPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$
 func ValidateRepo(s string) error {
 	if !repoPattern.MatchString(s) {
 		return fmt.Errorf("repository must look like owner/name")
+	}
+	return nil
+}
+
+// ValidateJobs allows at most one job per core.
+func ValidateJobs(n int, h host.Info) error {
+	if n < 1 || n > h.CPUs {
+		return fmt.Errorf("jobs at once must be between 1 and %d, the number of cores", h.CPUs)
 	}
 	return nil
 }
@@ -120,6 +134,9 @@ func (c Config) Validate(h host.Info) error {
 			}
 		}
 		if err := oneOf("start", c.Runner.Start, StartBoot, StartLogin, StartManual); err != nil {
+			return err
+		}
+		if err := ValidateJobs(c.Runner.Jobs, h); err != nil {
 			return err
 		}
 	}

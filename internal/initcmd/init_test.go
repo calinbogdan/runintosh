@@ -120,7 +120,7 @@ func TestDedicatedRunnerInVM(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := load(t, path)
-	if *got.Runner != (config.Runner{Repo: "me/app", Start: config.StartBoot}) ||
+	if *got.Runner != (config.Runner{Repo: "me/app", Start: config.StartBoot, Jobs: 1}) ||
 		*got.VM != (config.VM{CPUs: 6, MemoryGB: 8}) || !got.KeepAwake {
 		t.Fatalf("got %+v runner %+v vm %+v", got, got.Runner, got.VM)
 	}
@@ -207,6 +207,7 @@ func TestRejected(t *testing.T) {
 	}{
 		"public repo":       {append(runner[:5:5], "--repo", "public/x"), "is public"},
 		"missing repo":      {runner, "needs --repo"},
+		"no jobs":           {append(runner[:5:5], "--repo", "me/app", "--jobs", "0"), "between 1 and 10"},
 		"unknown use":       {[]string{"--yes", "--use", "toaster", "--device", "personal"}, "use must be"},
 		"no use":            {[]string{"--yes", "--device", "personal"}, "at least one use"},
 		"too many cores":    {[]string{"--yes", "--use", "sandcastle", "--device", "personal", "--run-in", "linux-vm", "--cpus", "11"}, "between 1 and 10"},
@@ -259,5 +260,25 @@ func TestSetUpIsOfferedOnlyWhenPossible(t *testing.T) {
 				t.Fatalf("setup offered: %v, want %v", called, tc.want)
 			}
 		})
+	}
+}
+
+func TestJobsAtOnce(t *testing.T) {
+	c, s, path := start(t, mini, map[string]any{
+		"What do you": []string{config.UseRunner}, "What kind": config.DevicePersonal, "How many jobs": "3",
+	})
+	if err := c.run([]string{"--config", path}); err != nil {
+		t.Fatal(err)
+	}
+	if got := load(t, path).Runner.Jobs; got != 3 {
+		t.Fatalf("got %d", got)
+	}
+	// Later runs keep the answer as the default.
+	delete(s.answers, "How many jobs")
+	if err := c.run([]string{"--config", path}); err != nil {
+		t.Fatal(err)
+	}
+	if got := load(t, path).Runner.Jobs; got != 3 {
+		t.Fatalf("got %d", got)
 	}
 }

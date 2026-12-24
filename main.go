@@ -23,7 +23,7 @@ Usage:
   runintosh init       Choose what this Mac is for, then set it up
   runintosh setup      Set up this Mac from your saved choices
   runintosh workflows  Move workflow jobs to this Mac, through a pull request
-  runintosh start      Run the runner in this window, if you chose to start it yourself
+  runintosh start      Run jobs in this window, if you chose to start the runner yourself
   runintosh reset      Undo setup and delete your saved choices
   runintosh update     Update runintosh to the newest release
   runintosh --version  Show the installed version
@@ -62,7 +62,7 @@ func main() {
 	case "workflows":
 		exit(setup.Workflows(ctx, args, os.Stdout))
 	case "start":
-		exit(setup.Start(ctx, args, os.Stdout, syscall.Exec))
+		exit(setup.Start(ctx, args, os.Stdout))
 	case "reset":
 		exit(setup.Reset(ctx, args, os.Stdout))
 	case "update":

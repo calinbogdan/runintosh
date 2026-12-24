@@ -16,8 +16,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/calinbogdan/runintosh/internal/config"
 	"github.com/calinbogdan/runintosh/internal/github"
@@ -133,10 +135,16 @@ func (g *fakeGitHub) API(method, path string, body, into any) error {
 	case route == "GET "+repo+"/actions/runners":
 		return reply(map[string]any{"runners": g.runners})
 	case route == "POST "+repo+"/actions/runners/registration-token":
-		g.runners = append(g.runners, macRunner(42, "Ana-s-Mac"))
+		// The fake config.sh gives runners IDs from 42 up, by folder.
+		id, name := int64(42), "Ana-s-Mac"
+		for slices.ContainsFunc(g.runners, func(r github.Runner) bool { return r.ID == id }) {
+			id++
+			name = fmt.Sprintf("Ana-s-Mac-%d", id-41)
+		}
+		g.runners = append(g.runners, macRunner(id, name))
 		return reply(map[string]string{"token": "secret-token"})
 	case strings.HasPrefix(route, "DELETE "+repo+"/actions/runners/"):
-		g.runners = nil
+		g.runners = slices.DeleteFunc(g.runners, func(r github.Runner) bool { return strings.HasSuffix(route, fmt.Sprintf("/%d", r.ID)) })
 		return nil
 	case route == "GET "+repo+"/git/ref/heads/main":
 		return reply(map[string]any{"object": map[string]string{"sha": "c0"}})
@@ -206,15 +214,22 @@ func fakeRunner(t *testing.T) []byte {
 		"config.sh": `#!/bin/bash
 [ "$ACTIONS_RUNNER_INPUT_TOKEN" = secret-token ] || { echo "bad token"; exit 1; }
 [[ "$*" != *secret-token* ]] || { echo "token on the command line"; exit 1; }
-printf '\xef\xbb\xbf{"agentId": 42, "agentName": "%s", "gitHubUrl": "%s"}' "$5" "$3" > .runner
+n=${PWD##*/runner}; n=${n#-}
+printf '\xef\xbb\xbf{"agentId": %d, "agentName": "%s", "gitHubUrl": "%s"}' $((41 + ${n:-1})) "$5" "$3" > .runner
 `,
 		"svc.sh": `#!/bin/bash
-plist="$HOME/Library/LaunchAgents/actions.runner.me-app.mac.plist"
+plist="$HOME/Library/LaunchAgents/actions.runner.me-app.${PWD##*/}.plist"
 case $1 in
 install) mkdir -p "$(dirname "$plist")"; touch "$plist"; echo "$plist" > .service;;
 start) touch started;;
 uninstall) rm "$plist" .service;;
 esac
+`,
+		"run.sh": `#!/bin/bash
+trap 'echo stopping; exit 0' INT
+echo "listening, secret=$SECRET"
+touch ready
+while :; do sleep 0.05; done
 `,
 	} {
 		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(text))}); err != nil {
@@ -271,7 +286,7 @@ func (f fixture) output() string { return f.out.(*bytes.Buffer).String() }
 
 func (f fixture) installed() *runner.Runner {
 	f.t.Helper()
-	r, err := runner.Load(f.runnerDir())
+	r, err := runner.Load(runner.Dir(f.dataDir, 1))
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -427,5 +442,80 @@ func TestResetStopsBeforeTouchingTheMac(t *testing.T) {
 	f.run(f.reset, "--yes", "--skip-github", "--config", f.path)
 	if len(f.gh.calls) != 0 || exists(f.dataDir) || exists(f.path) {
 		t.Fatal("expected a reset of this Mac only")
+	}
+}
+
+func names(f fixture) string {
+	f.t.Helper()
+	all, err := runner.LoadAll(f.dataDir)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	var out []string
+	for _, r := range all {
+		out = append(out, r.Name)
+	}
+	return strings.Join(out, " ")
+}
+
+func TestJobsAtOnceAddsAndRemovesRunners(t *testing.T) {
+	// A config from v0.2.1 doesn't mention the number.
+	f := setUp(t, map[string]any{"Choose workflow": false, "Remove the runners": true})
+	if names(f) != "Ana-s-Mac" {
+		t.Fatalf("got %s", names(f))
+	}
+	want := func(n int) error {
+		cfg := direct("me/app", config.StartLogin)
+		cfg.Runner.Jobs = n
+		if err := config.Save(f.path, *cfg); err != nil {
+			t.Fatal(err)
+		}
+		return f.setup([]string{"--config", f.path})
+	}
+	if err := want(3); err != nil || names(f) != "Ana-s-Mac Ana-s-Mac-2 Ana-s-Mac-3" || len(f.gh.runners) != 3 {
+		t.Fatalf("got %s, %v", names(f), err)
+	}
+	// A busy runner stops the removal before any runner is touched.
+	f.gh.runners[2].Busy = true
+	if err := want(1); err == nil || !strings.Contains(err.Error(), "running a job") || len(f.gh.runners) != 3 {
+		t.Fatalf("got %v", err)
+	}
+	f.gh.runners[2].Busy = false
+	if err := want(2); err != nil || names(f) != "Ana-s-Mac Ana-s-Mac-2" || len(f.gh.runners) != 2 {
+		t.Fatalf("got %s, %v", names(f), err)
+	}
+	agents := func() int {
+		list, _ := os.ReadDir(filepath.Join(f.home, "Library", "LaunchAgents"))
+		return len(list)
+	}
+	if agents() != 2 {
+		t.Fatalf("%d login items", agents())
+	}
+	f.run(f.reset, "--config", f.path)
+	if len(f.gh.runners) != 0 || agents() != 0 || exists(f.dataDir) {
+		t.Fatalf("left behind:\n%s", f.output())
+	}
+}
+
+func TestStartRunsEveryRunnerUntilStopped(t *testing.T) {
+	cfg := direct("me/app", config.StartManual)
+	cfg.Runner.Jobs = 2
+	f := start(t, cfg, map[string]any{"Choose workflow": false})
+	f.run(f.setup, "--config", f.path)
+	t.Setenv("SECRET", "leaked")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	f.ctx = ctx
+	go func() {
+		for ctx.Err() == nil && !(exists(filepath.Join(runner.Dir(f.dataDir, 1), "ready")) && exists(filepath.Join(runner.Dir(f.dataDir, 2), "ready"))) {
+			time.Sleep(20 * time.Millisecond)
+		}
+		cancel()
+	}()
+	f.run(f.command.start)
+	for _, want := range []string{"[Ana-s-Mac] listening, secret=\n", "[Ana-s-Mac-2] listening, secret=\n", "[Ana-s-Mac] stopping", "[Ana-s-Mac-2] stopping"} {
+		if !strings.Contains(f.output(), want) {
+			t.Errorf("missing %q in:\n%s", want, f.output())
+		}
 	}
 }

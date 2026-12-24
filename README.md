@@ -33,13 +33,14 @@ To run just one part again:
 | `runintosh init` | Change your answers |
 | `runintosh setup` | Set up this Mac from your saved answers |
 | `runintosh workflows` | Move workflow jobs to this Mac |
-| `runintosh start` | Run the runner in this window, if you chose to start it yourself |
+| `runintosh start` | Run jobs in this window, if you chose to start the runner yourself |
 | `runintosh reset` | Undo the setup and delete your answers |
 
 **Good to know:**
 
 - **Jobs run as you** and can read your files. Only use a private repository whose contributors you trust.
 - **If your Mac is off or asleep, its jobs wait.** They don't fall back to GitHub's runners.
+- **By default, your Mac runs one job at a time.** To run more at once, change the number in `runintosh init`. They share the Mac's cores and memory, plus things like simulators and the keychain, so start with 2.
 - **The runner starts when you log in**, not when the Mac turns on. For a Mac that restarts unattended, turn on automatic login in System Settings, which needs FileVault off.
 - **Most jobs need Apple's command line developer tools.** If they're missing, setup opens Apple's installer, which asks for an administrator password.
 - **Jobs that use Docker or service containers need Linux**, so they can't move.

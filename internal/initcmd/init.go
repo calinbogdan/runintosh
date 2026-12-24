@@ -54,6 +54,7 @@ func (c command) run(args []string) error {
 	device := fs.String("device", "", "dedicated or personal")
 	repo := fs.String("repo", "", "GitHub repository for the runner, as `owner/name`")
 	start := fs.String("start", "", "when the runner starts: boot (automatic login), login or manual")
+	jobs := fs.Int("jobs", 1, "how many jobs the runner may run at once")
 	runIn := fs.String("run-in", "", "where jobs run: direct or linux-vm")
 	cpus := fs.Int("cpus", 0, "cores for the Linux VM")
 	memory := fs.Int("memory", 0, "`GB` of memory for the Linux VM")
@@ -106,6 +107,8 @@ func (c command) run(args []string) error {
 			cfg.Runner.Repo = *repo
 		case "start":
 			cfg.Runner.Start = *start
+		case "jobs":
+			cfg.Runner.Jobs = *jobs
 		case "run-in":
 			cfg.RunIn = *runIn
 		case "cpus":
@@ -116,6 +119,12 @@ func (c command) run(args []string) error {
 			cfg.KeepAwake, awakeSet = *awake, true
 		}
 	})
+	// Checked here because 0 would otherwise count as unanswered.
+	if flagSet(fs, "jobs") {
+		if err := config.ValidateJobs(*jobs, c.host); err != nil {
+			return err
+		}
+	}
 	if *yes && cfg.RunIn != config.RunLinuxVM && (flagSet(fs, "cpus") || flagSet(fs, "memory")) {
 		return errors.New("--cpus and --memory need --run-in linux-vm; macOS can't limit jobs that run directly on it")
 	}
@@ -246,6 +255,12 @@ func (c command) askAll(cfg *config.Config, awakeSet, allowPublic bool) error {
 		}
 	}
 
+	if cfg.Has(config.UseRunner) && cfg.RunIn == config.RunDirect {
+		if cfg.Runner.Jobs, err = c.number("How many jobs can run at once?", "They share this Mac's cores, memory and your user account. Start with 1 or 2.", cfg.Runner.Jobs, config.ValidateJobs); err != nil {
+			return err
+		}
+	}
+
 	if cfg.Device == config.DeviceDedicated {
 		if !awakeSet {
 			cfg.KeepAwake = true
@@ -292,6 +307,9 @@ func (c command) fillDefaults(cfg *config.Config) {
 		if cfg.Device == config.DeviceDedicated {
 			cfg.Runner.Start = config.StartLogin
 		}
+	}
+	if cfg.Runner.Jobs == 0 {
+		cfg.Runner.Jobs = 1
 	}
 	if cfg.RunIn == "" {
 		cfg.RunIn = config.RunDirect
@@ -363,6 +381,7 @@ func (c command) summary(cfg config.Config) {
 			config.StartLogin:  "when you log in",
 			config.StartManual: "only when you start it",
 		}[cfg.Runner.Start])
+		line("Jobs at once", strconv.Itoa(cfg.Runner.Jobs))
 	}
 	if cfg.VM != nil {
 		line("Runs in", fmt.Sprintf("Linux VM with %d cores and %d GB of memory", cfg.VM.CPUs, cfg.VM.MemoryGB))

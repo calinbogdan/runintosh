@@ -33,11 +33,12 @@ pass "help"
 
 # --allow-public-repo skips the GitHub lookup, so this does not depend on the network.
 "$bin" init --yes --use runner,sandcastle --device dedicated --repo example/app \
-  --allow-public-repo --start boot --keep-awake >/dev/null
+  --allow-public-repo --start boot --jobs 2 --keep-awake >/dev/null
 equals uses.0 "$(saved uses.0)" runner
 equals uses.1 "$(saved uses.1)" sandcastle
 equals repo "$(saved runner.repo)" example/app
 equals start "$(saved runner.start)" boot
+equals jobs "$(saved runner.jobs)" 2
 equals run_in "$(saved run_in)" direct
 equals keep_awake "$(saved keep_awake)" true
 pass "choices are saved to the default location"
@@ -56,6 +57,7 @@ else
   pass "the Linux VM is refused"
 fi
 
+refused "jobs at once must be" --yes --use runner --device personal --repo example/app --allow-public-repo --jobs 0
 refused "needs a terminal" --use sandcastle --device personal
 refused "need --run-in linux-vm" --yes --use sandcastle --device personal --cpus 2
 pass "invalid use is refused"

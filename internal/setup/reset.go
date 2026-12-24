@@ -39,7 +39,7 @@ func (c command) reset(args []string) error {
 		return err
 	}
 
-	r, err := runner.Load(c.runnerDir())
+	all, err := runner.LoadAll(c.dataDir)
 	if err != nil && !*skipGitHub {
 		return fmt.Errorf("%w. To remove it from this Mac anyway, run: runintosh reset --skip-github", err)
 	}
@@ -58,8 +58,10 @@ func (c command) reset(args []string) error {
 		c.printf("Nothing to reset: this Mac isn't set up, and there are no saved choices.")
 		return nil
 	}
-	if r != nil && !r.HasService() && r.Running() {
-		return errors.New("the runner is running in another window; stop it there with Ctrl+C, then run reset again")
+	for _, r := range all {
+		if !r.HasService() && r.Running() {
+			return errors.New("the runner is running in another window; stop it there with Ctrl+C, then run reset again")
+		}
 	}
 
 	if !*yes {
@@ -67,9 +69,12 @@ func (c command) reset(args []string) error {
 			return errors.New("reset needs a terminal to confirm; pass --yes instead")
 		}
 		title := "Delete your saved choices?"
-		if r != nil {
+		if len(all) > 0 {
 			title = "Remove the runner and delete your saved choices?"
-			c.printf("This removes the runner %s from %s, and deletes its files on this Mac, including anything its jobs left behind.", r.Name, r.Repo)
+			if len(all) > 1 {
+				title = "Remove the runners and delete your saved choices?"
+			}
+			c.printf("This removes %s from %s, and deletes their files on this Mac, including anything jobs left behind.", runners(len(all)), all[0].Repo)
 		}
 		ok, err := c.confirm(title, *path, false)
 		if err != nil {
@@ -80,13 +85,20 @@ func (c command) reset(args []string) error {
 		}
 	}
 
-	if r != nil {
-		if err := c.removeRunner(r, *skipGitHub, *yes); err != nil {
+	if len(all) > 0 {
+		if err := c.removeRunners(all, *skipGitHub, *yes); err != nil {
 			return err
 		}
 	}
-	if err := os.RemoveAll(c.runnerDir()); err != nil {
+	// Unfinished or unreadable installs.
+	left, err := runner.Dirs(c.dataDir)
+	if err != nil {
 		return err
+	}
+	for _, n := range left {
+		if err := os.RemoveAll(runner.Dir(c.dataDir, n)); err != nil {
+			return err
+		}
 	}
 	if c.mac.KeepsAwake() {
 		if err := c.mac.KeepAwake(false); err != nil {
@@ -108,50 +120,71 @@ func (c command) reset(args []string) error {
 			_ = os.Remove(dir) // fails harmlessly if anything else is in it
 		}
 	}
-	if r != nil && c.mac.AutoLoginUser() != "" {
+	if len(all) > 0 && c.mac.AutoLoginUser() != "" {
 		c.printf("This Mac still logs in automatically. To change that: System Settings > Users & Groups.")
 	}
 	c.printf("Reset is done. To start again, run: runintosh init")
 	return nil
 }
 
-func (c command) removeRunner(r *runner.Runner, skipGitHub, yes bool) error {
+func (c command) removeRunners(all []*runner.Runner, skipGitHub, yes bool) error {
 	if !skipGitHub {
 		// Before this Mac, so that a refusal leaves everything working.
-		if err := c.unregister(r, yes); err != nil {
+		err := func() error {
+			defer c.gh.Close()
+			if err := c.logIn(yes); err != nil {
+				return err
+			}
+			return c.unregister(all)
+		}()
+		if err != nil {
 			return fmt.Errorf("%w\nNothing on this Mac was changed. To remove the runner from this Mac only, run: runintosh reset --skip-github", err)
 		}
-		c.printf("✓ Removed the runner from %s", r.Repo)
+		c.printf("✓ Removed %s from %s", runners(len(all)), all[0].Repo)
 	}
-	if err := r.RemoveService(c.ctx); err != nil {
-		return err
+	for _, r := range all {
+		if err := c.removeFromMac(r); err != nil {
+			return err
+		}
 	}
 	if skipGitHub {
-		c.printf("GitHub still lists the runner. Remove it at https://github.com/%s/settings/actions/runners", r.Repo)
+		c.printf("GitHub still lists %s. Remove them at https://github.com/%s/settings/actions/runners", runners(len(all)), all[0].Repo)
 	}
 	return nil
 }
 
-func (c command) unregister(r *runner.Runner, yes bool) error {
-	defer c.gh.Close()
-	if err := c.logIn(yes); err != nil {
+func (c command) removeFromMac(r *runner.Runner) error {
+	if err := r.RemoveService(c.ctx); err != nil {
 		return err
 	}
-	all, err := github.Runners(c.gh, r.Repo)
+	return os.RemoveAll(r.Dir)
+}
+
+// unregister removes the runners, which share a repository, from GitHub. It
+// removes none of them if one is busy.
+func (c command) unregister(all []*runner.Runner) error {
+	repo := all[0].Repo
+	listed, err := github.Runners(c.gh, repo)
 	if err != nil {
-		return fmt.Errorf("finding the runner in %s: %w", r.Repo, err)
+		return fmt.Errorf("finding the runners of %s: %w", repo, err)
 	}
-	for _, got := range all {
-		if got.ID != r.ID && (r.ID != 0 || got.Name != r.Name) {
-			continue
+	var ids []int64 // without any that are already gone
+	for _, r := range all {
+		for _, got := range listed {
+			if got.ID != r.ID && (r.ID != 0 || got.Name != r.Name) {
+				continue
+			}
+			if got.Busy {
+				return fmt.Errorf("the runner %s is running a job; wait for it to finish", r.Name)
+			}
+			ids = append(ids, got.ID)
 		}
-		if got.Busy {
-			return fmt.Errorf("the runner %s is running a job; wait for it to finish", r.Name)
-		}
-		err := c.gh.API("DELETE", fmt.Sprintf("repos/%s/actions/runners/%d", r.Repo, got.ID), nil, nil)
+	}
+	for _, id := range ids {
+		err := c.gh.API("DELETE", fmt.Sprintf("repos/%s/actions/runners/%d", repo, id), nil, nil)
 		if err != nil && !github.IsStatus(err, http.StatusNotFound) {
 			return err
 		}
 	}
-	return nil // already gone from GitHub
+	return nil
 }

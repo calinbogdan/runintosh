@@ -11,9 +11,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
-
-	"github.com/calinbogdan/runintosh/internal/download"
 )
 
 // Runner is a registered runner in Dir.
@@ -49,8 +49,55 @@ func Load(dir string) (*Runner, error) {
 	return &Runner{Dir: dir, Repo: strings.TrimSuffix(repo, "/"), Name: s.AgentName, ID: s.AgentID}, nil
 }
 
-// Install downloads the runner into dir, replacing an unfinished install.
-func Install(ctx context.Context, url, sum, dir string) error {
+// Dir is where a Mac's n-th runner lives, counting from 1.
+func Dir(dataDir string, n int) string {
+	if n == 1 {
+		return filepath.Join(dataDir, "runner")
+	}
+	return filepath.Join(dataDir, "runner-"+strconv.Itoa(n))
+}
+
+// Dirs lists the numbers of the runner folders in dataDir, registered or not.
+func Dirs(dataDir string) ([]int, error) {
+	entries, err := os.ReadDir(dataDir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	var out []int
+	for _, e := range entries {
+		n := 1
+		if rest, ok := strings.CutPrefix(e.Name(), "runner-"); ok {
+			n, _ = strconv.Atoi(rest)
+		}
+		if e.IsDir() && n > 0 && filepath.Join(dataDir, e.Name()) == Dir(dataDir, n) {
+			out = append(out, n)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// LoadAll reads every registered runner, in order.
+func LoadAll(dataDir string) ([]*Runner, error) {
+	dirs, err := Dirs(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	var out []*Runner
+	for _, n := range dirs {
+		r, err := Load(Dir(dataDir, n))
+		if err != nil {
+			return nil, err
+		}
+		if r != nil {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+// Install unpacks the runner into dir, replacing an unfinished install.
+func Install(ctx context.Context, archive, dir string) error {
 	if r, err := Load(dir); err != nil || r != nil {
 		return fmt.Errorf("%s already holds a registered runner", dir)
 	}
@@ -58,11 +105,6 @@ func Install(ctx context.Context, url, sum, dir string) error {
 		return err
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	archive := dir + ".tar.gz"
-	defer os.Remove(archive)
-	if err := download.File(ctx, url, sum, archive); err != nil {
 		return err
 	}
 	if out, err := exec.CommandContext(ctx, "/usr/bin/tar", "-xzf", archive, "-C", dir).CombinedOutput(); err != nil {
