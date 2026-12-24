@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    name: ${{ matrix.os }}
+    # GitHub-hosted only: this repo is public, so a self-hosted Mac would run strangers' code.
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # The Linux VM is supported on macos-26 only; the others check it is refused.
+        os: [macos-26, macos-15, macos-26-intel]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Vet and unit test
+        run: |
+          go vet ./...
+          go test ./...
+      # Built from source until there are releases for Homebrew and the install script to use.
+      - name: Install runintosh
+        run: |
+          GOBIN="$RUNNER_TEMP/bin" go install .
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Check the installed command
+        run: test/smoke.sh

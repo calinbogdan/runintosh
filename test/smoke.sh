@@ -1,0 +1,90 @@
+#!/bin/bash
+# Checks an installed runintosh on a real Mac. Usage: test/smoke.sh [path to runintosh]
+set -euo pipefail
+
+bin=${1:-$(command -v runintosh)} || { echo "runintosh is not on PATH" >&2; exit 1; }
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export XDG_CONFIG_HOME="$tmp/xdg"
+config="$XDG_CONFIG_HOME/runintosh/config.json"
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+pass() { echo "ok: $*"; }
+saved() { plutil -extract "$1" raw -o - "$config"; }
+equals() { [ "$2" = "$3" ] || fail "$1: expected '$3', got '$2'"; }
+# refused <expected message> <args...>: init must fail, say why, and save nothing.
+refused() {
+  local want=$1 out; shift
+  rm -f "$config"
+  if out=$("$bin" init "$@" 2>&1 </dev/null); then fail "accepted: init $*"; fi
+  [[ $out == *"$want"* ]] || fail "init $*: expected '$want', got: $out"
+  [ ! -e "$config" ] || fail "init $*: saved a config after refusing"
+}
+mac_state() { pmset -g custom; ls "$HOME/Library/LaunchAgents" 2>/dev/null || true; }
+
+major=$(sw_vers -productVersion | cut -d. -f1)
+vm=no
+if [ "$(uname -m)" = arm64 ] && [ "$major" -ge 26 ]; then vm=yes; fi
+echo "macOS $major, $(uname -m), Linux VM supported: $vm"
+before=$(mac_state)
+
+"$bin" --help | grep -q "runintosh init" || fail "help does not mention init"
+pass "help"
+
+# --allow-public-repo skips the GitHub lookup, so this does not depend on the network.
+"$bin" init --yes --use runner,sandcastle --device dedicated --repo example/app \
+  --allow-public-repo --start boot --keep-awake >/dev/null
+equals uses.0 "$(saved uses.0)" runner
+equals uses.1 "$(saved uses.1)" sandcastle
+equals repo "$(saved runner.repo)" example/app
+equals start "$(saved runner.start)" boot
+equals run_in "$(saved run_in)" direct
+equals keep_awake "$(saved keep_awake)" true
+pass "choices are saved to the default location"
+
+vm_args=(--yes --use sandcastle --device personal --run-in linux-vm)
+if [ "$vm" = yes ]; then
+  rm -f "$config"
+  "$bin" init "${vm_args[@]}" --cpus 2 --memory 2 >/dev/null
+  equals cpus "$(saved vm.cpus)" 2
+  equals memory "$(saved vm.memory_gb)" 2
+  refused "cores must be between" "${vm_args[@]}" --cpus $(($(sysctl -n hw.ncpu) + 1))
+  refused "memory must be between" "${vm_args[@]}" --memory $(($(sysctl -n hw.memsize) >> 30))
+  pass "VM limits are saved, and impossible ones refused"
+else
+  refused "a Linux VM needs" "${vm_args[@]}"
+  pass "the Linux VM is refused"
+fi
+
+refused "needs a terminal" --use sandcastle --device personal
+refused "need --run-in linux-vm" --yes --use sandcastle --device personal --cpus 2
+pass "invalid use is refused"
+
+rm -f "$config"
+expect -f - "$bin" "$vm" <<'EXPECT' || fail "interactive prompts"
+log_user 0
+set timeout 20
+spawn [lindex $argv 0] init
+stty rows 40 columns 120 < $spawn_out(slave,name)
+proc answer {question args} {
+  expect {
+    $question {}
+    timeout { puts "timed out waiting for: $question"; exit 1 }
+    eof { puts "exited before: $question"; exit 1 }
+  }
+  foreach key $args { after 300; send -- $key }
+}
+set down "\033\[B"
+answer "want to use this Mac" $down " " "\r"
+answer "kind of Mac" $down "\r"
+if {[lindex $argv 1] eq "yes"} { answer "Where should jobs" "\r" }
+answer "Save these choices" "\r"
+expect eof
+exit [lindex [wait] 3]
+EXPECT
+equals uses.0 "$(saved uses.0)" sandcastle
+equals device "$(saved device)" personal
+pass "interactive prompts"
+
+[ "$before" = "$(mac_state)" ] || fail "init changed sleep settings or launch agents"
+pass "the Mac's settings are unchanged"
