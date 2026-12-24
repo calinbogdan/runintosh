@@ -35,10 +35,13 @@ jobs:
         run: |
           go vet ./...
           go test ./...
-      # Built from source until there are releases for Homebrew and the install script to use.
+      # Same script users run, but installing this commit instead of the last release.
       - name: Install runintosh
         run: |
-          GOBIN="$RUNNER_TEMP/bin" go install .
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          scripts/build.sh ci
+          RUNINTOSH_DOWNLOAD_URL="file://$PWD/dist" bash < install.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Check the installed command
-        run: test/smoke.sh
+        run: |
+          [ "$(runintosh --version)" = "runintosh ci" ]
+          test/smoke.sh

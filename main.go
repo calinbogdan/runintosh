@@ -9,10 +9,14 @@ import (
 	"github.com/calinbogdan/runintosh/internal/initcmd"
 )
 
+// version is set when a release is built.
+var version = "dev"
+
 const usage = `runintosh turns a Mac into a GitHub Actions runner, a Sandcastle host, or both.
 
 Usage:
-  runintosh init    Choose what this Mac is for
+  runintosh init       Choose what this Mac is for
+  runintosh --version  Show the installed version
 
 Run "runintosh init --help" for its flags.
 `
@@ -34,6 +38,8 @@ func main() {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 			os.Exit(1)
 		}
+	case "version", "--version":
+		fmt.Println("runintosh", version)
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 	default:

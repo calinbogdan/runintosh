@@ -64,8 +64,8 @@ rm -f "$config"
 expect -f - "$bin" "$vm" <<'EXPECT' || fail "interactive prompts"
 log_user 0
 set timeout 20
-spawn [lindex $argv 0] init
-stty rows 40 columns 120 < $spawn_out(slave,name)
+# Resize from inside: doing it from here can close the terminal before init opens it.
+spawn sh -c {stty rows 40 columns 120; exec "$0" init} [lindex $argv 0]
 proc answer {question args} {
   expect {
     $question {}

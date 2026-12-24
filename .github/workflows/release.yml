@@ -1,0 +1,63 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ github.ref_name }}
+
+jobs:
+  publish:
+    runs-on: macos-26
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Test and build
+        run: |
+          go vet ./...
+          go test ./...
+          scripts/build.sh "$TAG"
+      - name: Check the built command
+        run: |
+          mkdir "$RUNNER_TEMP/built"
+          tar -xzf dist/runintosh_darwin_arm64.tar.gz -C "$RUNNER_TEMP/built"
+          test/smoke.sh "$RUNNER_TEMP/built/runintosh"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # v0 versions, and tags such as v1.0.0-rc.1, are pre-releases.
+          flags=()
+          case $TAG in v0.*|*-*) flags+=(--prerelease) ;; esac
+          gh release create "$TAG" dist/* --verify-tag --generate-notes ${flags[@]+"${flags[@]}"}
+
+  verify:
+    name: Install on ${{ matrix.os }}
+    needs: publish
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15, macos-26-intel]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install with the README command
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/calinbogdan/runintosh/main/install.sh | bash
+          [ "$("$HOME/.local/bin/runintosh" --version)" = "runintosh $TAG" ]
+      - run: test/smoke.sh "$HOME/.local/bin/runintosh"
