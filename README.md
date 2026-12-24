@@ -34,9 +34,22 @@ To run just one part again:
 | `runintosh setup` | Set up this Mac from your saved answers |
 | `runintosh workflows` | Move workflow jobs to this Mac |
 | `runintosh start` | Run jobs in this window, if you chose to start the runner yourself |
+| `runintosh status` | Watch this Mac's runners and jobs live |
 | `runintosh reset` | Undo the setup and delete your answers |
 
-**Good to know:**
+## Watch your jobs
+
+`runintosh status` shows every runner that `runintosh` set up on this Mac, and refreshes every 2 seconds until you press `q`:
+
+- **Running jobs:** name, workflow, branch, current step, time so far, and CPU and memory use
+- **Finished jobs:** the last 3, with their result and how long they took
+- **This Mac:** CPU, memory and free disk space
+
+It doesn't need a GitHub login. To print the status once instead, run `runintosh status --once`.
+
+100% CPU means every core is busy. The details come from the runner's own log files, which GitHub can change, so some may show as "unknown" after the runner updates itself.
+
+## Good to know
 
 - **Jobs run as you** and can read your files. Only use a private repository whose contributors you trust.
 - **If your Mac is off or asleep, its jobs wait.** They don't fall back to GitHub's runners.

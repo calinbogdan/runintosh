@@ -11,6 +11,7 @@ import (
 
 	"github.com/calinbogdan/runintosh/internal/initcmd"
 	"github.com/calinbogdan/runintosh/internal/setup"
+	"github.com/calinbogdan/runintosh/internal/status"
 	"github.com/calinbogdan/runintosh/internal/update"
 )
 
@@ -24,6 +25,7 @@ Usage:
   runintosh setup      Set up this Mac from your saved choices
   runintosh workflows  Move workflow jobs to this Mac, through a pull request
   runintosh start      Run jobs in this window, if you chose to start the runner yourself
+  runintosh status     Watch this Mac's runners and the jobs they're running
   runintosh reset      Undo setup and delete your saved choices
   runintosh update     Update runintosh to the newest release
   runintosh --version  Show the installed version
@@ -63,6 +65,8 @@ func main() {
 		exit(setup.Workflows(ctx, args, os.Stdout))
 	case "start":
 		exit(setup.Start(ctx, args, os.Stdout))
+	case "status":
+		exit(status.Run(ctx, args, os.Stdout))
 	case "reset":
 		exit(setup.Reset(ctx, args, os.Stdout))
 	case "update":

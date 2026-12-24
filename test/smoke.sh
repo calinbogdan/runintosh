@@ -105,11 +105,12 @@ refuses() {
 refuses "runintosh init" setup --yes
 refuses "no runner yet" start
 refuses "no runner yet" workflows
+refuses "no runner yet" status
 "$bin" init --yes --use sandcastle --device personal >/dev/null
 refuses "needs a terminal" setup
 refuses "nothing to set up" setup --yes
 [ ! -e "$XDG_DATA_HOME" ] || fail "a refused setup left files behind"
-pass "setup, start and workflows are refused until they can work"
+pass "setup, start, workflows and status are refused until they can work"
 
 # Only on throwaway Macs: elsewhere this could replace your own login item.
 if [ "${CI:-}" = true ]; then

@@ -186,13 +186,19 @@ func (r *Runner) Running() bool {
 	if err != nil {
 		return false
 	}
-	// Updates move the program to bin.<version>.
 	for _, line := range strings.Split(string(out), "\n") {
-		if strings.HasPrefix(line, r.Dir+"/bin") && strings.Contains(line, "/Runner.Listener ") {
+		if r.Owns(line, "Runner.Listener") {
 			return true
 		}
 	}
 	return false
+}
+
+// Owns reports whether a process's command line is this runner's copy of
+// program: Runner.Listener waits for jobs, and Runner.Worker runs one.
+func (r *Runner) Owns(command, program string) bool {
+	// Updates move the programs to bin.<version>.
+	return strings.HasPrefix(command, r.Dir+"/bin") && strings.Contains(command, "/"+program+" ")
 }
 
 // Command runs the runner in the foreground. It gets the few variables a login
