@@ -9,6 +9,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+
+	"github.com/calinbogdan/runintosh/internal/ledger"
 )
 
 var (
@@ -57,7 +59,34 @@ func view(s Snapshot) string {
 		add("  %s   %s in %s, %s ago   %s", clean(f.Name), resultText(f.Result), took,
 			ago(s.At.Sub(f.Ended)), faint.Render(clean(f.Runner)))
 	}
+	add("")
+	lines = append(lines, savings(s.Savings)...)
 	return strings.Join(lines, "\n")
+}
+
+// savings compares this Mac with GitHub's runners. It doesn't say "saved":
+// GitHub includes some free use, which this Mac can't see.
+func savings(s *ledger.Summary) []string {
+	const title = "GitHub Actions equivalent"
+	if s == nil {
+		return []string{bold.Render(title) + "   unknown"}
+	}
+	line := fmt.Sprintf("%s   %s this month   %s all time", bold.Render(title), ledger.Dollars(s.Month), ledger.Dollars(s.AllTime))
+	switch {
+	case s.MonthGuessed:
+		line += faint.Render("   (estimates)")
+	case s.AllTimeGuessed:
+		line += faint.Render(" (estimate)")
+	}
+	lines := []string{line}
+	if s.Compared > 0 {
+		how := duration(s.Faster) + " less"
+		if s.Faster < 0 {
+			how = duration(-s.Faster) + " slower"
+		}
+		lines = append(lines, fmt.Sprintf("%-*s   %s than on GitHub this month", len(title), "Running time", how))
+	}
+	return lines
 }
 
 func stateStyle(s state) lipgloss.Style {

@@ -9,8 +9,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/calinbogdan/runintosh/internal/github"
+	"github.com/calinbogdan/runintosh/internal/ledger"
 	"github.com/calinbogdan/runintosh/internal/runner"
 )
 
@@ -76,6 +78,10 @@ func (c command) reset(args []string) error {
 			}
 			c.printf("This removes %s from %s, and deletes their files on this Mac, including anything jobs left behind.", runners(len(all)), all[0].Repo)
 		}
+		if l := c.record(); l != nil && len(l.Jobs) > 0 {
+			s := l.Summary(time.Now())
+			c.printf("This also deletes the history of this Mac's jobs, which would have cost about %s on GitHub Actions.", ledger.Dollars(s.AllTime))
+		}
 		ok, err := c.confirm(title, *path, false)
 		if err != nil {
 			return err
@@ -99,6 +105,9 @@ func (c command) reset(args []string) error {
 		if err := os.RemoveAll(runner.Dir(c.dataDir, n)); err != nil {
 			return err
 		}
+	}
+	if err := c.forgetJobs(); err != nil {
+		return err
 	}
 	if c.mac.KeepsAwake() {
 		if err := c.mac.KeepAwake(false); err != nil {
