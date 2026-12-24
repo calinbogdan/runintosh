@@ -16,6 +16,8 @@ type Info struct {
 	CPUs        int
 	MemoryGB    int
 	FileVaultOn bool
+	// Virtualization is false on Macs that are themselves VMs, such as GitHub-hosted runners.
+	Virtualization bool
 }
 
 // Detect reads the current Mac's details.
@@ -41,12 +43,17 @@ func Detect() (Info, error) {
 	}
 	// FileVault status only drives a warning, so failing to read it is not fatal.
 	fileVault, _ := output("fdesetup", "status")
+	virtualization, err := output("sysctl", "-n", "kern.hv_support")
+	if err != nil {
+		return Info{}, err
+	}
 	return Info{
-		MacOSMajor:  major,
-		Arch:        runtime.GOARCH,
-		CPUs:        runtime.NumCPU(),
-		MemoryGB:    int(bytes >> 30),
-		FileVaultOn: strings.Contains(fileVault, "FileVault is On"),
+		Virtualization: virtualization == "1",
+		MacOSMajor:     major,
+		Arch:           runtime.GOARCH,
+		CPUs:           runtime.NumCPU(),
+		MemoryGB:       int(bytes >> 30),
+		FileVaultOn:    strings.Contains(fileVault, "FileVault is On"),
 	}, nil
 }
 
@@ -58,6 +65,8 @@ func (i Info) VMUnsupported() string {
 		return "a Linux VM needs a Mac with Apple silicon"
 	case i.MacOSMajor < 26:
 		return fmt.Sprintf("a Linux VM needs macOS 26 or later; this Mac has macOS %d", i.MacOSMajor)
+	case !i.Virtualization:
+		return "a Linux VM needs hardware virtualization, which this Mac doesn't offer; it may be a VM itself"
 	}
 	return ""
 }

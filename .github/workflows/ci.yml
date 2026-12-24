@@ -21,7 +21,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The Linux VM is supported on macos-26 only; the others check it is refused.
+        # Each is refused the Linux VM for a different reason: no nested virtualization,
+        # old macOS, Intel. Accepting it needs a physical Mac: run test/smoke.sh there.
         os: [macos-26, macos-15, macos-26-intel]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

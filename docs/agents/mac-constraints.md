@@ -29,6 +29,7 @@ Sources: `man launchd.plist`, `man setrlimit`, [apple/container](https://github.
 
 - **macOS cannot cap a direct job's cores or total memory.** launchd's `ResidentSetSize` is per process and only a hint when memory is tight; `ProcessType` lowers priority without setting a budget. Seatbelt has no CPU or memory options.
 - **The Linux VM is Apple's `container` tool.** It needs Apple silicon and macOS 26 or later, and its installer asks for an administrator password. Linux VMs cannot run Xcode.
+- **VMs cannot start on GitHub-hosted Macs.** `container` installs and its service starts, but booting fails because `kern.hv_support` is 0. Test anything inside the VM on a physical Mac.
 - **Untested:** the GitHub runner and Sandcastle inside an apple/container VM. Prove both before building on them.
 
 ## Homebrew
