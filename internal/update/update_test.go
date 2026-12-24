@@ -44,7 +44,7 @@ func site(t *testing.T, newest, contains string, stable, tampered bool) string {
 		case path == "/releases.atom" && !stable:
 			fmt.Fprintf(w, `<link href="https://github.com/x/y/releases/tag/%s"/><link href="https://github.com/x/y/releases/tag/v0.0.1"/>`, newest)
 		case path == "/releases/download/"+newest+"/checksums.txt":
-			fmt.Fprintf(w, "%s  runintosh_darwin_arm64.tar.gz\n%s  runintosh_darwin_amd64.tar.gz\n", sum, sum)
+			fmt.Fprintf(w, "%s  runintosh_darwin_arm64.tar.gz\n", sum)
 		case strings.HasPrefix(path, "/releases/download/"+newest+"/runintosh_darwin_"):
 			w.Write(archive.Bytes())
 		default:

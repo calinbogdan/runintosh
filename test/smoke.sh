@@ -24,7 +24,7 @@ mac_state() { pmset -g custom; ls "$HOME/Library/LaunchAgents" 2>/dev/null || tr
 
 major=$(sw_vers -productVersion | cut -d. -f1)
 vm=no
-if [ "$(uname -m)" = arm64 ] && [ "$major" -ge 26 ] && [ "$(sysctl -n kern.hv_support)" = 1 ]; then vm=yes; fi
+if [ "$major" -ge 26 ] && [ "$(sysctl -n kern.hv_support)" = 1 ]; then vm=yes; fi
 echo "macOS $major, $(uname -m), Linux VM supported: $vm"
 before=$(mac_state)
 

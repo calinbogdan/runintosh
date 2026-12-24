@@ -40,7 +40,7 @@ Sources: [quick start](https://github.com/mattpocock/sandcastle/blob/main/docs/g
 Sources: `man launchd.plist`, `man setrlimit`, [apple/container](https://github.com/apple/container).
 
 - **macOS cannot cap a direct job's cores or total memory.** launchd's `ResidentSetSize` is per process and only a hint when memory is tight; `ProcessType` lowers priority without setting a budget. Seatbelt has no CPU or memory options.
-- **The Linux VM is Apple's `container` tool.** It needs Apple silicon and macOS 26 or later, and its installer asks for an administrator password. Linux VMs cannot run Xcode.
+- **The Linux VM is Apple's `container` tool.** It needs macOS 26 or later, and its installer asks for an administrator password. Linux VMs cannot run Xcode.
 - **VMs cannot start on GitHub-hosted Macs.** `container` installs and its service starts, but booting fails because `kern.hv_support` is 0. Test anything inside the VM on a physical Mac.
 - **Untested:** the GitHub runner and Sandcastle inside an apple/container VM. Prove both before building on them.
 
@@ -49,6 +49,6 @@ Sources: `man launchd.plist`, `man setrlimit`, [apple/container](https://github.
 Sources: [installation](https://docs.brew.sh/Installation), [taps](https://docs.brew.sh/Taps), [acceptable formulae](https://docs.brew.sh/Acceptable-Formulae).
 
 - **A fresh Mac lacks Homebrew.** `brew install` only works once the user has installed it; the install script is the path for everyone else.
-- **Homebrew supports macOS 15 or later on Apple Silicon.** macOS 11 to 14 may work but is unsupported; Intel is Tier 3.
+- **Homebrew supports macOS 15 or later on Apple Silicon.** macOS 11 to 14 may work but is unsupported.
 - **Ship bottles or a cask.** Those install on Apple Silicon without Command Line Tools; building from source requires them.
 - **Our own tap** must be a repo named `homebrew-<name>`. The fully qualified `brew install <user>/<name>/runintosh` trusts only that formula, so document that form. `homebrew/core` additionally requires an open source licence and a stable tagged release.

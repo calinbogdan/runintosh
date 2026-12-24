@@ -12,7 +12,6 @@ import (
 // Info describes a Mac.
 type Info struct {
 	MacOSMajor  int
-	Arch        string // GOARCH: "arm64" or "amd64"
 	CPUs        int
 	MemoryGB    int
 	FileVaultOn bool
@@ -49,7 +48,6 @@ func Detect() (Info, error) {
 	return Info{
 		Virtualization: virtualization == "1",
 		MacOSMajor:     major,
-		Arch:           runtime.GOARCH,
 		CPUs:           runtime.NumCPU(),
 		MemoryGB:       int(bytes >> 30),
 		FileVaultOn:    strings.Contains(fileVault, "FileVault is On"),
@@ -60,8 +58,6 @@ func Detect() (Info, error) {
 // returns "" if it can.
 func (i Info) VMUnsupported() string {
 	switch {
-	case i.Arch != "arm64":
-		return "a Linux VM needs a Mac with Apple silicon"
 	case i.MacOSMajor < 26:
 		return fmt.Sprintf("a Linux VM needs macOS 26 or later; this Mac has macOS %d", i.MacOSMajor)
 	case !i.Virtualization:

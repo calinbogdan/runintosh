@@ -404,9 +404,8 @@ func (c command) register(repo string, n int) ([]*runner.Runner, error) {
 	if err := c.gh.API("GET", "repos/"+repo+"/actions/runners/downloads", nil, &downloads); err != nil {
 		return nil, err
 	}
-	arch := map[string]string{"arm64": "arm64", "amd64": "x64"}[runtime.GOARCH]
 	i := slices.IndexFunc(downloads, func(d release) bool {
-		return d.OS == "osx" && d.Architecture == arch && d.SHA256 != ""
+		return d.OS == "osx" && d.Architecture == "arm64" && d.SHA256 != ""
 	})
 	if i < 0 {
 		return nil, errors.New("GitHub has no runner download for this Mac")

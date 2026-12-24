@@ -15,7 +15,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -130,8 +129,7 @@ func (g *fakeGitHub) API(method, path string, body, into any) error {
 	case route == "GET "+repo:
 		return reply(map[string]any{"full_name": "me/app", "private": !g.public, "default_branch": "main", "permissions": map[string]bool{"admin": true}})
 	case route == "GET "+repo+"/actions/runners/downloads":
-		arch := map[string]string{"arm64": "arm64", "amd64": "x64"}[runtime.GOARCH]
-		return reply([]map[string]string{{"os": "linux", "architecture": arch}, {"os": "osx", "architecture": arch, "download_url": g.download, "sha256_checksum": g.sum}})
+		return reply([]map[string]string{{"os": "linux", "architecture": "arm64"}, {"os": "osx", "architecture": "x64"}, {"os": "osx", "architecture": "arm64", "download_url": g.download, "sha256_checksum": g.sum}})
 	case route == "GET "+repo+"/actions/runners":
 		return reply(map[string]any{"runners": g.runners})
 	case route == "POST "+repo+"/actions/runners/registration-token":
