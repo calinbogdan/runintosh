@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -65,7 +64,7 @@ func installGH(ctx context.Context, releaseURL, dst string) error {
 		return err
 	}
 	for _, a := range release.Assets {
-		if !strings.HasSuffix(a.Name, "_macOS_"+runtime.GOARCH+".zip") {
+		if !strings.HasSuffix(a.Name, "_macOS_arm64.zip") {
 			continue
 		}
 		sum, ok := strings.CutPrefix(a.Digest, "sha256:")

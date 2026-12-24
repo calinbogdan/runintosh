@@ -1,6 +1,6 @@
 # runintosh
 
-A CLI that turns a **fresh Mac** into either or both of:
+A CLI that turns a **fresh Mac** with Apple silicon into either or both of:
 
 - a **runner**: a GitHub Actions self-hosted runner
 - a **Sandcastle host**: a machine ready to run [Sandcastle](https://github.com/mattpocock/sandcastle) agents in local sandboxes

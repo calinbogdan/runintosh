@@ -16,7 +16,7 @@ It installs `runintosh` in `~/.local/bin`, adds that folder to your `PATH` if ne
 
 To update later, run `runintosh update`. Your saved answers and your runner are kept. On v0.2.0 or older, run the install command again instead.
 
-**Requirements:** macOS 13 or later, on Apple silicon or Intel. Setting core and memory limits needs Apple silicon and macOS 26 or later.
+**Requirements:** a Mac with Apple silicon and macOS 13 or later. Setting core and memory limits needs macOS 26 or later.
 
 ## Set up a runner
 

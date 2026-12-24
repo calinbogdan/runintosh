@@ -152,7 +152,7 @@ func (c command) moveJobs(all []*runner.Runner, allowPublic bool) error {
 // second Mac could share the work.
 func defaultLabels(all []string) []string {
 	var out []string
-	for _, want := range []string{"self-hosted", "macOS", "OSX", "ARM64", "X64"} {
+	for _, want := range []string{"self-hosted", "macOS", "OSX", "ARM64"} {
 		if i := slices.IndexFunc(all, func(l string) bool { return strings.EqualFold(l, want) }); i >= 0 {
 			out = append(out, all[i])
 		}

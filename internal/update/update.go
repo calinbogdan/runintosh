@@ -14,7 +14,6 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"time"
 
@@ -101,7 +100,7 @@ func (c command) newest() (string, error) {
 
 func (c command) install(tag string) error {
 	base := c.repoURL + "/releases/download/" + tag + "/"
-	archive := "runintosh_darwin_" + runtime.GOARCH + ".tar.gz"
+	const archive = "runintosh_darwin_arm64.tar.gz"
 	sums, _, err := c.get(base + "checksums.txt")
 	if err != nil {
 		return err

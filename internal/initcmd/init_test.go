@@ -13,7 +13,7 @@ import (
 	"github.com/calinbogdan/runintosh/internal/prompt"
 )
 
-var mini = host.Info{MacOSMajor: 26, Arch: "arm64", CPUs: 10, MemoryGB: 16, FileVaultOn: true, Virtualization: true}
+var mini = host.Info{MacOSMajor: 26, CPUs: 10, MemoryGB: 16, FileVaultOn: true, Virtualization: true}
 
 // script answers questions by title prefix; anything unscripted keeps its default.
 type script struct {
@@ -151,7 +151,6 @@ func TestPersonalSandcastleSkipsIrrelevantQuestions(t *testing.T) {
 func TestVMNotOfferedWhereUnsupported(t *testing.T) {
 	for name, change := range map[string]func(*host.Info){
 		"macOS 15":          func(h *host.Info) { h.MacOSMajor = 15 },
-		"Intel":             func(h *host.Info) { h.Arch = "amd64" },
 		"no virtualization": func(h *host.Info) { h.Virtualization = false },
 	} {
 		t.Run(name, func(t *testing.T) {

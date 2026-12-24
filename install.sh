@@ -46,13 +46,13 @@ add_to_path() {
 
 # Everything runs from main, so a download cut short does nothing.
 main() {
-  local macos arch dir url archive expected config
+  local macos dir url archive expected config
   [ "$(uname -s)" = Darwin ] || fail "runintosh only runs on macOS"
   [ "$(id -u)" -ne 0 ] || fail "run this as your normal user, without sudo"
   macos=$(sw_vers -productVersion)
   [ "${macos%%.*}" -ge 13 ] || fail "runintosh needs macOS 13 or later; this Mac has $macos"
   # Ask the hardware: uname reports Intel when Terminal runs under Rosetta.
-  if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ]; then arch=arm64; else arch=amd64; fi
+  [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ] || fail "runintosh needs a Mac with Apple silicon; this one has an Intel processor"
 
   dir=${RUNINTOSH_INSTALL_DIR:-$HOME/.local/bin}
   url=${RUNINTOSH_DOWNLOAD_URL:-}
@@ -60,7 +60,7 @@ main() {
     RUNINTOSH_VERSION=${RUNINTOSH_VERSION:-$(newest_version)}
     url="$repo_url/releases/download/$RUNINTOSH_VERSION"
   fi
-  archive="runintosh_darwin_$arch.tar.gz"
+  archive="runintosh_darwin_arm64.tar.gz"
 
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
