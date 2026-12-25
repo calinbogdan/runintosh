@@ -61,6 +61,7 @@ func (f *fakeAsk) Confirm(title, _ string, cur bool) (bool, error) { return answ
 
 type fakeMac struct {
 	awake     bool
+	records   bool
 	autoLogin string
 	noTools   bool
 }
@@ -72,6 +73,7 @@ func (m *fakeMac) AutoLoginUser() string        { return m.autoLogin }
 func (*fakeMac) OpenLoginSettings()             {}
 func (m *fakeMac) KeepAwake(on bool) error      { m.awake = on; return nil }
 func (m *fakeMac) KeepsAwake() bool             { return m.awake }
+func (m *fakeMac) RecordJobs(on bool) error     { m.records = on; return nil }
 
 // fakeGitHub is one repository, me/app, with a runner list and workflows.
 type fakeGitHub struct {
@@ -144,6 +146,17 @@ func (g *fakeGitHub) API(method, path string, body, into any) error {
 	case strings.HasPrefix(route, "DELETE "+repo+"/actions/runners/"):
 		g.runners = slices.DeleteFunc(g.runners, func(r github.Runner) bool { return strings.HasSuffix(route, fmt.Sprintf("/%d", r.ID)) })
 		return nil
+	case route == "GET "+repo+"/actions/workflows/ci.yml/runs":
+		return reply(map[string]any{"workflow_runs": []map[string]int{{"id": 1}, {"id": 2}, {"id": 3}}})
+	case strings.HasPrefix(route, "GET "+repo+"/actions/runs/"):
+		ran := func(conclusion, label string, minutes int) map[string]any {
+			at := time.Date(2026, 11, 1, 8, 0, 0, 0, time.UTC)
+			return map[string]any{"name": "mac", "conclusion": conclusion, "labels": []string{label},
+				"started_at": at, "completed_at": at.Add(time.Duration(minutes) * time.Minute)}
+		}
+		minutes := map[string]int{"1": 9, "2": 1, "3": 2}[strings.Split(route, "/")[5]]
+		return reply(map[string]any{"jobs": []any{
+			ran("success", "macos-latest", minutes), ran("success", "self-hosted", 30), ran("failure", "macos-latest", 30), ran("skipped", "macos-latest", 0)}})
 	case route == "GET "+repo+"/git/ref/heads/main":
 		return reply(map[string]any{"object": map[string]string{"sha": "c0"}})
 	case route == "GET "+repo+"/contents/.github/workflows":

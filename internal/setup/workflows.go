@@ -50,7 +50,11 @@ func (c command) workflows(args []string) error {
 		return errors.New("workflows needs a terminal, so you can review the changes")
 	}
 	defer c.gh.Close()
-	return c.moveJobs(all, *allowPublic)
+	if err := c.moveJobs(all, *allowPublic); err != nil {
+		return err
+	}
+	c.learnUnknown(all[0].Repo)
+	return nil
 }
 
 // moveJobs lets the user pick jobs, shows the edits and opens a pull request.
@@ -145,6 +149,7 @@ func (c command) moveJobs(all []*runner.Runner, allowPublic bool) error {
 		return err
 	}
 	c.printf("✓ Opened %s\nThe jobs move once you merge it. To cancel, close it.", url)
+	c.learnMoved(r.Repo, chosen)
 	return nil
 }
 

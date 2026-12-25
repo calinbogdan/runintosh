@@ -56,7 +56,12 @@ func (c command) start(args []string) error {
 		return nil
 	}
 	c.printf("Running up to %d at once, for %s. Press Ctrl+C to stop.", len(here), here[0].Repo)
-	return c.foreground(here)
+	ctx, stop := context.WithCancel(c.ctx)
+	defer stop()
+	go c.keepRecording(ctx)
+	err = c.foreground(here)
+	c.record()
+	return err
 }
 
 // foreground runs the runners side by side and waits for all of them.

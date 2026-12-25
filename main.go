@@ -69,6 +69,8 @@ func main() {
 		exit(status.Run(ctx, args, os.Stdout))
 	case "reset":
 		exit(setup.Reset(ctx, args, os.Stdout))
+	case "record": // for the login item, so not in the usage
+		exit(setup.Record(ctx, args, os.Stdout))
 	case "update":
 		exit(update.Run(ctx, args, version, os.Stdout))
 	case "version", "--version":

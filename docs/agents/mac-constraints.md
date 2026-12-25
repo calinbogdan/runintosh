@@ -16,6 +16,9 @@ Sources: [runner reference](https://docs.github.com/en/actions/reference/runners
 - **The runner updates itself.** With `--disableupdate`, GitHub stops assigning jobs unless it is updated within 63 days of a new release. A packaged runner version therefore goes stale; download the runner during setup.
 - **One runner takes one job at a time.** There is no setting for more: each extra job at once needs another runner in its own folder, with its own registration and service.
 - **Only the runner's logs describe a running job locally.** `_diag/Worker_*.log` holds the job's details and steps, `_diag/Runner_*.log` each job's start and result. The format is undocumented and can change when the runner updates itself. Read from the source of v2.339.0, not yet checked against a real job.
+- **The runner deletes its logs after 30 days**, by default. All-time totals need our own record: `internal/ledger`.
+- **A job is matched to its past runs on GitHub by workflow file and display name.** The jobs API gives no job key; the display name includes matrix values. Not yet checked against a real job.
+- **GitHub's prices are in `internal/ledger/price.go`.** Its docs list self-hosted runners as free. Sources: [prices](https://docs.github.com/en/billing/reference/actions-runner-pricing), [billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions).
 - **Ephemeral means one job, not a clean Mac.** `--ephemeral` and just-in-time runners deregister after a job, but files left on the disk remain.
 
 ## GitHub login
