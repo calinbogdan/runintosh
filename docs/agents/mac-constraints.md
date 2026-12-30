@@ -48,6 +48,7 @@ Sources: `man launchd.plist`, `man setrlimit`, [apple/container](https://github.
 - **Untested:** the GitHub runner and Sandcastle inside an apple/container VM. Prove both before building on them.
 
 - **Whole-Mac CPU time comes only from the Mach call `host_statistics`.** No sysctl has it, and `ps` averages over up to a minute. Releases are built without cgo, so runintosh calls it through [purego](https://github.com/ebitengine/purego).
+- **One process's CPU use over an interval comes from `ps`'s `time` column**, its total so far to a hundredth of a second, read twice. A process that has ended takes its total with it, so sums over processes lean low.
 
 ## Homebrew
 

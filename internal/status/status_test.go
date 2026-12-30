@@ -98,13 +98,13 @@ func take(t *testing.T, c *collector) Snapshot {
 
 func busyMac(dir string) string {
 	return `
-    1     0     1 2-01:00:00   0.0   1024 /sbin/launchd
-   50     1    50    01:05:00   0.0   1024 /bin/bash ` + dir + `/runsvc.sh
-   51    50    50    01:05:00   1.0   1024 ` + dir + `/bin/Runner.Listener run --startuptype service
-   60    51    50       04:00  10.0 102400 ` + dir + `/bin.2.339.0/Runner.Worker spawnclient 1 2
-   61    60    50       03:00 200.0 204800 node build.js
-   62     1    50       02:00  40.0 102400 left in the background
-   70     1    70       02:00  99.0 102400 someone else's
+    1     0     1 2-01:00:00 0:00.00   0.0   1024 /sbin/launchd
+   50     1    50    01:05:00 0:00.00   0.0   1024 /bin/bash ` + dir + `/runsvc.sh
+   51    50    50    01:05:00 0:00.00   1.0   1024 ` + dir + `/bin/Runner.Listener run --startuptype service
+   60    51    50       04:00 0:00.00  10.0 102400 ` + dir + `/bin.2.339.0/Runner.Worker spawnclient 1 2
+   61    60    50       03:00 0:00.00 200.0 204800 node build.js
+   62     1    50       02:00 0:00.00  40.0 102400 left in the background
+   70     1    70       02:00 0:00.00  99.0 102400 someone else's
 `
 }
 
@@ -160,14 +160,16 @@ func TestUnreadableLogs(t *testing.T) {
 
 func TestIdleStoppedAndMissing(t *testing.T) {
 	ps := func(dir string) string {
-		return "51 1 50 01:00 0.0 1024 " + dir + "/bin/Runner.Listener run\n"
+		return "51 1 50 01:00 0:00.00 0.0 1024 " + dir + "/bin/Runner.Listener run\n"
 	}
 	c, _ := setUp(t, func(dir string) string { return ps(dir) })
 	if r := take(t, c).Runners[0]; r.State != idle || r.Job != nil {
 		t.Errorf("got %+v, want idle", r)
 	}
 	// Another runner's folder can start with the same name.
-	ps = func(dir string) string { return "51 1 50 01:00 0.0 1024 " + dir + "-2/bin/Runner.Listener run\n" }
+	ps = func(dir string) string {
+		return "51 1 50 01:00 0:00.00 0.0 1024 " + dir + "-2/bin/Runner.Listener run\n"
+	}
 	if r := take(t, c).Runners[0]; r.State != stopped {
 		t.Errorf("got %+v, want stopped", r)
 	}

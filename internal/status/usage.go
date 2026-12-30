@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -24,7 +25,9 @@ type Mac struct {
 type process struct {
 	pid, parent, group int
 	age                time.Duration
-	cpu                float64 // percent of one core
+	cpuTime            time.Duration // used since it started
+	used               time.Duration // since the previous sample; set by measure
+	cpu                float64       // percent of one core
 	memory             int64
 	command            string
 }
@@ -41,14 +44,14 @@ func output(ctx context.Context, name string, args ...string) (string, error) {
 }
 
 func processes(ctx context.Context) ([]process, error) {
-	out, err := output(ctx, "/bin/ps", "-axo", "pid=,ppid=,pgid=,etime=,%cpu=,rss=,command=")
+	out, err := output(ctx, "/bin/ps", "-axo", "pid=,ppid=,pgid=,etime=,time=,%cpu=,rss=,command=")
 	if err != nil {
 		return nil, err
 	}
 	return parseProcesses(out), nil
 }
 
-var psLine = regexp.MustCompile(`^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+([\d.]+)\s+(\d+)\s+(.*)$`)
+var psLine = regexp.MustCompile(`^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+([\d.]+)\s+(\d+)\s+(.*)$`)
 
 func parseProcesses(out string) []process {
 	var all []process
@@ -57,12 +60,12 @@ func parseProcesses(out string) []process {
 		if m == nil {
 			continue
 		}
-		p := process{age: parseAge(m[4]), command: m[7]}
+		p := process{age: parseAge(m[4]), cpuTime: parseCPUTime(m[5]), command: m[8]}
 		p.pid, _ = strconv.Atoi(m[1])
 		p.parent, _ = strconv.Atoi(m[2])
 		p.group, _ = strconv.Atoi(m[3])
-		p.cpu, _ = strconv.ParseFloat(m[5], 64)
-		kb, _ := strconv.ParseInt(m[6], 10, 64)
+		p.cpu, _ = strconv.ParseFloat(m[6], 64)
+		kb, _ := strconv.ParseInt(m[7], 10, 64)
 		p.memory = kb << 10
 		all = append(all, p)
 	}
@@ -84,9 +87,29 @@ func parseAge(s string) time.Duration {
 	return time.Duration(d)*24*time.Hour + time.Duration(seconds)*time.Second
 }
 
+// parseCPUTime reads ps's minutes:seconds.hundredths.
+func parseCPUTime(s string) time.Duration {
+	minutes, seconds, ok := strings.Cut(s, ":")
+	m, err := strconv.Atoi(minutes)
+	sec, err2 := time.ParseDuration(seconds + "s")
+	if !ok || err != nil || err2 != nil {
+		return unknown
+	}
+	return time.Duration(m)*time.Minute + sec
+}
+
 // jobUsage adds up a job's worker and everything it started. cpu is in percent
 // of one core.
 func jobUsage(all []process, w process) (cpu float64, memory int64) {
+	for _, p := range jobTree(all, w) {
+		cpu += p.cpu
+		memory += p.memory
+	}
+	return cpu, memory
+}
+
+// jobTree lists a process and everything it started.
+func jobTree(all []process, w process) (tree []process) {
 	children := map[int][]process{}
 	next := []process{w}
 	for _, p := range all {
@@ -100,10 +123,26 @@ func jobUsage(all []process, w process) (cpu float64, memory int64) {
 	for len(next) > 0 {
 		p := next[0]
 		next = append(next[1:], children[p.pid]...)
-		cpu += p.cpu
-		memory += p.memory
+		tree = append(tree, p)
 	}
-	return cpu, memory
+	return tree
+}
+
+// The scripts that start and restart Runner.Listener.
+var wrapper = regexp.MustCompile(`runsvc\.sh|RunnerService\.js|run\.sh|run-helper\.sh`)
+
+// runnerTree lists a runner's processes: from the scripts that started it down
+// to everything its job started. p is its listener, or else its worker.
+func runnerTree(all []process, p process) []process {
+	for {
+		i := slices.IndexFunc(all, func(q process) bool {
+			return q.pid == p.parent && q.group == p.group && wrapper.MatchString(q.command)
+		})
+		if i < 0 {
+			return jobTree(all, p)
+		}
+		p = all[i]
+	}
 }
 
 func macUsage(ctx context.Context, all []process, cores int, dir string) Mac {
