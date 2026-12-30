@@ -102,6 +102,7 @@ func (c *collector) report(ctx context.Context, ticks <-chan time.Time, exp *otl
 	}()
 
 	c.cpu() // the counters need a starting point
+	c.startJobs()
 	var batch []Snapshot
 	for ctx.Err() == nil {
 		select {
@@ -118,6 +119,13 @@ func (c *collector) report(ctx context.Context, ticks <-chan time.Time, exp *otl
 		}
 	}
 
+	// A job may have ended since the last sample.
+	if ended := c.ended(c.measured); len(ended) > 0 {
+		batch = append(batch, Snapshot{
+			Mac:  Mac{CPU: unknown, MemoryUsed: unknown, MemoryTotal: unknown, DiskFree: unknown},
+			load: load{limit: unknown, running: unknown, all: usage{unknown, unknown}, ended: ended},
+		})
+	}
 	timeout := time.AfterFunc(lastSend, cancel)
 	defer timeout.Stop()
 	if len(batch) > 0 {
@@ -136,6 +144,8 @@ type load struct {
 	limit, running int // registered runners, and those with a job
 	all            usage
 	runners        []runnerLoad // only those that are known to be up or stopped
+	jobs           []runningJob
+	ended          []endedJob // since the previous sample
 }
 
 // usage is CPU as a share of the whole Mac, and memory in bytes.
@@ -150,12 +160,15 @@ type runnerLoad struct {
 	usage
 }
 
-// sample reads the whole Mac and its runners. It leaves the job history alone.
+// sample reads the whole Mac, its runners and their jobs. It leaves the job
+// history alone.
 func (c *collector) sample(ctx context.Context) Snapshot {
 	// A sample that is being taken when told to stop is still worth having.
 	ctx = context.WithoutCancel(ctx)
 	s := Snapshot{At: c.now()}
 	s.load = c.runnerLoad(ctx, s.At)
+	// After ps, so that a job which has left it is found in the logs.
+	s.load.ended = c.ended(s.At)
 	s.Mac = macUsage(ctx, nil, c.cores, c.dataDir)
 	s.Mac.CPU = c.cpu()
 	return s
@@ -185,6 +198,7 @@ func (c *collector) runnerLoad(ctx context.Context, at time.Time) load {
 		one := runnerLoad{name: r.Name, repo: r.Repo, up: state != stopped, usage: usage{unknown, unknown}}
 		if state == busy {
 			out.running++
+			out.jobs = append(out.jobs, c.running(r, all, *worker, at, timed))
 		}
 		root := listener
 		if root == nil {
@@ -276,6 +290,8 @@ func readings(from *resource.Resource, samples []Snapshot) *metricdata.ResourceM
 	var used, limit, free []metricdata.DataPoint[int64]
 	var allCPU, runnerCPU []metricdata.DataPoint[float64]
 	var allMemory, running, registered, up, runnerMemory []metricdata.DataPoint[int64]
+	var jobCPU, duration, cpuTime []metricdata.DataPoint[float64]
+	var jobMemory, peak []metricdata.DataPoint[int64]
 	whole := func(to *[]metricdata.DataPoint[int64], at time.Time, v int64, attrs ...attribute.KeyValue) {
 		if v != unknown {
 			*to = append(*to, metricdata.DataPoint[int64]{Attributes: attribute.NewSet(attrs...), Time: at, Value: v})
@@ -307,6 +323,18 @@ func readings(from *resource.Resource, samples []Snapshot) *metricdata.ResourceM
 			share(&runnerCPU, s.At, r.cpu, attrs...)
 			whole(&runnerMemory, s.At, r.memory, attrs...)
 		}
+		for _, j := range s.load.jobs {
+			share(&jobCPU, s.At, j.cpu, j.attributes()...)
+			whole(&jobMemory, s.At, j.memory, j.attributes()...)
+		}
+		// At the time each ended, so that two alike don't become one.
+		for _, j := range s.load.ended {
+			share(&duration, j.at, j.duration.Seconds(), j.attributes()...)
+			if j.used != unknown {
+				share(&cpuTime, j.at, j.used.Seconds(), j.attributes()...)
+			}
+			whole(&peak, j.at, j.peak, j.attributes()...)
+		}
 	}
 	var all []metricdata.Metrics
 	add := func(name, unit string, data metricdata.Aggregation, points int) {
@@ -325,6 +353,11 @@ func readings(from *resource.Resource, samples []Snapshot) *metricdata.ResourceM
 	add("runner.up", "1", metricdata.Gauge[int64]{DataPoints: up}, len(up))
 	add("runner.cpu.utilization", "1", metricdata.Gauge[float64]{DataPoints: runnerCPU}, len(runnerCPU))
 	add("runner.memory.usage", "By", metricdata.Gauge[int64]{DataPoints: runnerMemory}, len(runnerMemory))
+	add("job.cpu.utilization", "1", metricdata.Gauge[float64]{DataPoints: jobCPU}, len(jobCPU))
+	add("job.memory.usage", "By", metricdata.Gauge[int64]{DataPoints: jobMemory}, len(jobMemory))
+	add("job.duration", "s", metricdata.Gauge[float64]{DataPoints: duration}, len(duration))
+	add("job.cpu.time", "s", metricdata.Gauge[float64]{DataPoints: cpuTime}, len(cpuTime))
+	add("job.memory.peak", "By", metricdata.Gauge[int64]{DataPoints: peak}, len(peak))
 	return &metricdata.ResourceMetrics{
 		Resource:     from,
 		ScopeMetrics: []metricdata.ScopeMetrics{{Scope: instrumentation.Scope{Name: "runintosh"}, Metrics: all}},

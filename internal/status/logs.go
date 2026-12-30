@@ -156,6 +156,11 @@ type worker struct {
 	workflow, id string
 	// message collects the job's description while reading it; nil otherwise.
 	message []byte
+	// What the reporter has sampled of the job: when it last did, the CPU time
+	// used, and the most memory held.
+	seen time.Time
+	used time.Duration
+	peak int64
 }
 
 var (

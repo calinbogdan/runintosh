@@ -69,12 +69,16 @@ type collector struct {
 	previous map[int]time.Duration
 	measured time.Time
 	elapsed  time.Duration // between the last two samples
+	// When the reporter started, and the workers it has sampled, by runner
+	// folder, whose jobs haven't been reported.
+	since   time.Time
+	sampled map[string][]*worker
 }
 
 func newCollector(dataDir string) *collector {
 	return &collector{
 		dataDir: dataDir, cores: runtime.NumCPU(), now: time.Now, processes: processes, cpuTicks: cpuTicks,
-		history: map[string]*history{}, workers: map[string]*worker{},
+		history: map[string]*history{}, workers: map[string]*worker{}, sampled: map[string][]*worker{},
 	}
 }
 
@@ -148,7 +152,10 @@ func find(r *runner.Runner, all []process) (s state, listener, worker *process) 
 
 func (c *collector) job(r *runner.Runner, h *history, all []process, p process, now time.Time) *Job {
 	w := c.workers[r.Dir]
-	if w == nil || w.pid != p.pid {
+	// A later job's worker can be given the same process ID.
+	if w == nil || w.pid != p.pid || now.Add(-p.age).Sub(w.started) > startSlack ||
+		// Born since the reporter last saw the worker with this ID.
+		!w.seen.IsZero() && now.Add(-p.age).After(w.seen.Add(time.Second)) {
 		w = &worker{pid: p.pid, started: now.Add(-p.age), tail: tail{}}
 		c.workers[r.Dir] = w
 	}

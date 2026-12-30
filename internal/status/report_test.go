@@ -56,7 +56,8 @@ func reporting(t *testing.T, endpoint string, headers map[string]string) (tick f
 
 func start(t *testing.T, c *collector, endpoint string, headers map[string]string) (tick func(), stop func()) {
 	t.Helper()
-	at, ticks := now, [4]uint32{}
+	// The reporter reads the clock as it starts, so the first sample is at +10s.
+	at, ticks := now.Add(-10*time.Second), [4]uint32{}
 	c.now = func() time.Time { at = at.Add(10 * time.Second); return at }
 	c.cpuTicks = func() ([4]uint32, bool) {
 		ticks[0] += 20 // user
