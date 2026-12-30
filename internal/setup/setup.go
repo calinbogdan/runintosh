@@ -236,7 +236,7 @@ func (c command) plan(cfg config.Config, current []*runner.Runner) {
 		c.printf("  • keep this Mac awake while it is plugged in and you are logged in")
 	}
 	if sendsMetrics(cfg) {
-		c.printf("  • add a login item that will send this Mac's CPU, memory and free disk space to %s", config.Redacted(cfg.Metrics.Endpoint))
+		c.printf("  • add a login item that will send how busy this Mac and its runners are, and its free disk space, to %s", config.Redacted(cfg.Metrics.Endpoint))
 	} else if c.mac.Reporting() {
 		c.printf("  • stop sending metrics, and remove that login item and its key")
 	}

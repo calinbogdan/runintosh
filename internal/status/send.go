@@ -87,7 +87,7 @@ func SendTest(ctx context.Context, endpoint string, headers map[string]string, d
 		return "", err
 	}
 	host = localName(ctx)
-	sample := newCollector(dataDir).macSample(ctx)
+	sample := newCollector(dataDir).sample(ctx)
 	return host, s.send(ctx, readings(identity(ctx, dataDir, version, host), []Snapshot{sample}))
 }
 

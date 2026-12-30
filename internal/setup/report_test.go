@@ -55,7 +55,7 @@ func TestSetupTurnsTheReporterOnAndOff(t *testing.T) {
 	withMetrics(t, f, true)
 	f.run(f.setup, "--config", f.path)
 	// Even though the runner is started by hand.
-	if f.mac.reporting != f.path || !strings.Contains(f.output(), "send this Mac's CPU, memory and free disk space to http://127.0.0.1") || strings.Contains(f.output(), "s3cret") {
+	if f.mac.reporting != f.path || !strings.Contains(f.output(), "send how busy this Mac and its runners are, and its free disk space, to http://127.0.0.1") || strings.Contains(f.output(), "s3cret") {
 		t.Fatalf("reporting %q:\n%s", f.mac.reporting, f.output())
 	}
 	f.run(f.setup, "--config", f.path)

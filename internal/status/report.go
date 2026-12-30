@@ -22,11 +22,14 @@ import (
 	"go.opentelemetry.io/otel/sdk/resource"
 
 	"github.com/calinbogdan/runintosh/internal/config"
+	"github.com/calinbogdan/runintosh/internal/runner"
 )
 
 const (
 	sampleEvery = 10 * time.Second
 	perRequest  = 6 // one request a minute
+	// psTimeout keeps a hung ps from stopping the Mac's readings.
+	psTimeout = 5 * time.Second
 	// lastSend is how long stopping may wait for what is left to be sent.
 	lastSend   = 3 * time.Second
 	hostIDFile = "host-id"
@@ -114,7 +117,7 @@ func (c *collector) report(ctx context.Context, ticks <-chan time.Time, exp send
 		select {
 		case <-ctx.Done():
 		case <-ticks:
-			batch = append(batch, c.macSample(ctx))
+			batch = append(batch, c.sample(ctx))
 			if len(batch) == perRequest {
 				select {
 				case queue <- batch:
@@ -138,13 +141,116 @@ func (c *collector) report(ctx context.Context, ticks <-chan time.Time, exp send
 	<-done
 }
 
-// macSample reads the whole Mac.
-func (c *collector) macSample(ctx context.Context) Snapshot {
+// load is what the runners are using at one sample. unknown marks what couldn't
+// be read.
+type load struct {
+	limit, running int // registered runners, and those with a job
+	all            usage
+	runners        []runnerLoad // only those that are known to be up or stopped
+}
+
+// usage is CPU as a share of the whole Mac, and memory in bytes.
+type usage struct {
+	cpu    float64
+	memory int64
+}
+
+type runnerLoad struct {
+	name, repo string
+	up         bool
+	usage
+}
+
+// sample reads the whole Mac and its runners. It leaves the job history alone.
+func (c *collector) sample(ctx context.Context) Snapshot {
 	// A sample that is being taken when told to stop is still worth having.
 	ctx = context.WithoutCancel(ctx)
-	s := Snapshot{At: c.now(), Mac: macUsage(ctx, nil, c.cores, c.dataDir)}
+	s := Snapshot{At: c.now()}
+	s.load = c.runnerLoad(ctx, s.At)
+	s.Mac = macUsage(ctx, nil, c.cores, c.dataDir)
 	s.Mac.CPU = c.cpu()
 	return s
+}
+
+func (c *collector) runnerLoad(ctx context.Context, at time.Time) load {
+	out := load{limit: unknown, running: unknown, all: usage{unknown, unknown}}
+	// Read every time, as setup adds and removes runners.
+	runners, err := runner.LoadAll(c.dataDir)
+	if err != nil {
+		return out
+	}
+	out.limit = len(runners)
+	ctx, cancel := context.WithTimeout(ctx, psTimeout)
+	defer cancel()
+	all, err := c.processes(ctx)
+	if err != nil {
+		return out
+	}
+	timed := c.measure(all, at)
+	out.running, out.all.memory = 0, 0
+	if timed {
+		out.all.cpu = 0
+	}
+	for _, r := range runners {
+		state, listener, worker := find(r, all)
+		one := runnerLoad{name: r.Name, repo: r.Repo, up: state != stopped, usage: usage{unknown, unknown}}
+		if state == busy {
+			out.running++
+		}
+		root := listener
+		if root == nil {
+			root = worker
+		}
+		if root != nil {
+			var used time.Duration
+			one.memory = 0
+			for _, p := range runnerTree(all, *root) {
+				used += max(0, p.used)
+				one.memory += p.memory
+			}
+			out.all.memory += one.memory
+			if timed {
+				one.cpu = c.share(used)
+				out.all.cpu = min(1, out.all.cpu+one.cpu)
+			}
+		}
+		out.runners = append(out.runners, one)
+	}
+	return out
+}
+
+// measure sets what each process used since the previous call, from the
+// difference in its CPU time: ps's percentage averages over up to a minute. It
+// reports whether there was an earlier call to compare with. A process that
+// starts and ends between two calls is missed, so sums lean low.
+func (c *collector) measure(all []process, at time.Time) bool {
+	c.elapsed = at.Sub(c.measured)
+	timed := c.previous != nil && c.elapsed > 0
+	next := make(map[int]time.Duration, len(all))
+	for i := range all {
+		p := &all[i]
+		before, seen := c.previous[p.pid]
+		p.used = unknown
+		if p.cpuTime == unknown {
+			continue
+		}
+		next[p.pid] = p.cpuTime
+		switch {
+		case !timed:
+		// Younger than the interval: new, even if an ended process had its ID.
+		case p.age < c.elapsed:
+			p.used = p.cpuTime
+		case seen:
+			p.used = max(0, p.cpuTime-before)
+		}
+	}
+	c.previous, c.measured = next, at
+	return timed
+}
+
+// share is CPU time as a share of what all cores had since the previous sample.
+func (c *collector) share(used time.Duration) float64 {
+	return min(1, used.Seconds()/c.elapsed.Seconds()/float64(c.cores))
 }
 
 // cpu is the whole Mac's use in percent since the previous call, from the
@@ -179,18 +285,39 @@ func (c *collector) cpu() float64 {
 func readings(from *resource.Resource, samples []Snapshot) *metricdata.ResourceMetrics {
 	var cpu []metricdata.DataPoint[float64]
 	var used, limit, free []metricdata.DataPoint[int64]
-	bytes := func(to *[]metricdata.DataPoint[int64], at time.Time, v int64) {
+	var allCPU, runnerCPU []metricdata.DataPoint[float64]
+	var allMemory, running, registered, up, runnerMemory []metricdata.DataPoint[int64]
+	whole := func(to *[]metricdata.DataPoint[int64], at time.Time, v int64, attrs ...attribute.KeyValue) {
 		if v != unknown {
-			*to = append(*to, metricdata.DataPoint[int64]{Time: at, Value: v})
+			*to = append(*to, metricdata.DataPoint[int64]{Attributes: attribute.NewSet(attrs...), Time: at, Value: v})
+		}
+	}
+	share := func(to *[]metricdata.DataPoint[float64], at time.Time, v float64, attrs ...attribute.KeyValue) {
+		if v != unknown {
+			*to = append(*to, metricdata.DataPoint[float64]{Attributes: attribute.NewSet(attrs...), Time: at, Value: v})
 		}
 	}
 	for _, s := range samples {
 		if s.Mac.CPU != unknown {
 			cpu = append(cpu, metricdata.DataPoint[float64]{Time: s.At, Value: s.Mac.CPU / 100})
 		}
-		bytes(&used, s.At, s.Mac.MemoryUsed)
-		bytes(&limit, s.At, s.Mac.MemoryTotal)
-		bytes(&free, s.At, s.Mac.DiskFree)
+		whole(&used, s.At, s.Mac.MemoryUsed)
+		whole(&limit, s.At, s.Mac.MemoryTotal)
+		whole(&free, s.At, s.Mac.DiskFree)
+		share(&allCPU, s.At, s.load.all.cpu)
+		whole(&allMemory, s.At, s.load.all.memory)
+		whole(&running, s.At, int64(s.load.running))
+		whole(&registered, s.At, int64(s.load.limit))
+		for _, r := range s.load.runners {
+			attrs := []attribute.KeyValue{attribute.String("runner", r.name), attribute.String("repository", r.repo)}
+			var on int64
+			if r.up {
+				on = 1
+			}
+			whole(&up, s.At, on, attrs...)
+			share(&runnerCPU, s.At, r.cpu, attrs...)
+			whole(&runnerMemory, s.At, r.memory, attrs...)
+		}
 	}
 	var all []metricdata.Metrics
 	add := func(name, unit string, data metricdata.Aggregation, points int) {
@@ -202,6 +329,13 @@ func readings(from *resource.Resource, samples []Snapshot) *metricdata.ResourceM
 	add("mac.memory.usage", "By", metricdata.Gauge[int64]{DataPoints: used}, len(used))
 	add("mac.memory.limit", "By", metricdata.Gauge[int64]{DataPoints: limit}, len(limit))
 	add("mac.disk.free", "By", metricdata.Gauge[int64]{DataPoints: free}, len(free))
+	add("runners.cpu.utilization", "1", metricdata.Gauge[float64]{DataPoints: allCPU}, len(allCPU))
+	add("runners.memory.usage", "By", metricdata.Gauge[int64]{DataPoints: allMemory}, len(allMemory))
+	add("jobs.running", "{job}", metricdata.Gauge[int64]{DataPoints: running}, len(running))
+	add("jobs.limit", "{job}", metricdata.Gauge[int64]{DataPoints: registered}, len(registered))
+	add("runner.up", "1", metricdata.Gauge[int64]{DataPoints: up}, len(up))
+	add("runner.cpu.utilization", "1", metricdata.Gauge[float64]{DataPoints: runnerCPU}, len(runnerCPU))
+	add("runner.memory.usage", "By", metricdata.Gauge[int64]{DataPoints: runnerMemory}, len(runnerMemory))
 	return &metricdata.ResourceMetrics{
 		Resource:     from,
 		ScopeMetrics: []metricdata.ScopeMetrics{{Scope: instrumentation.Scope{Name: "runintosh"}, Metrics: all}},
