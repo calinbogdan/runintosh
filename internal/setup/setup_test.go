@@ -69,6 +69,7 @@ type fakeMac struct {
 	noTools   bool
 	reporting string // the config the reporter was started with
 	reports   int    // how often it was started
+	reportErr error
 }
 
 func (*fakeMac) Hostname() string               { return "Ana's Mac" }
@@ -81,6 +82,9 @@ func (m *fakeMac) KeepsAwake() bool             { return m.awake }
 func (m *fakeMac) RecordJobs(on bool) error     { m.records = on; return nil }
 func (m *fakeMac) Reporting() bool              { return m.reporting != "" }
 func (m *fakeMac) Report(cfg string) error {
+	if m.reportErr != nil {
+		return m.reportErr
+	}
 	m.reporting = cfg
 	if cfg != "" {
 		m.reports++
@@ -298,7 +302,7 @@ func start(t *testing.T, cfg *config.Config, answers map[string]any) fixture {
 	}
 	f.command = command{
 		ctx: context.Background(), dataDir: filepath.Join(home, "data"), gh: f.gh, mac: f.mac, ask: f.ask,
-		isTTY: func() bool { return true }, out: &bytes.Buffer{},
+		isTTY: func() bool { return true }, out: &bytes.Buffer{}, testWait: 5 * time.Second,
 	}
 	if cfg != nil {
 		if err := config.Save(f.path, *cfg); err != nil {

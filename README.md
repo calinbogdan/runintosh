@@ -35,7 +35,7 @@ To run just one part again:
 | `runintosh workflows` | Move workflow jobs to this Mac |
 | `runintosh start` | Run jobs in this window, if you chose to start the runner yourself |
 | `runintosh status` | Watch this Mac's runners and jobs live |
-| `runintosh reset` | Undo the setup and delete your answers, job history and metrics key |
+| `runintosh reset` | Undo the setup and delete your answers, job history, metrics key and log |
 
 ## Watch your jobs
 
@@ -71,6 +71,14 @@ You give it two things:
 - **Headers:** whatever your service needs to accept them, as `name=value,name=value`. PostHog uses `Authorization=Bearer <token>`, Datadog `dd-api-key=<key>`. A local collector usually needs none.
 
 `runintosh setup` then adds a login item that reads your Mac every 10 seconds and sends the readings once a minute. To turn it off, run `runintosh init`, answer no, and run `runintosh setup`.
+
+After an update, whether by `runintosh update` or Homebrew, the reporter restarts on the new version by itself.
+
+### Check that they arrive
+
+`setup` sends one test reading. In your service, look for `runintosh.mac.memory.limit` with your Mac's name as `host.name`. Check even if `setup` reports success, because some services, such as PostHog, accept readings sent with a wrong key.
+
+If the test fails, `setup` says why and still sets up your runner. If sending fails later, `~/.local/share/runintosh/metrics.log` says when it started, why, and when it recovered. The headers are never written there. `setup` prints the log's location.
 
 To do the same without questions, pass the headers in a variable, which other programs can't read from the command line:
 

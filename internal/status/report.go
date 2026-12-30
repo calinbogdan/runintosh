@@ -79,28 +79,38 @@ func Report(ctx context.Context, args []string, version string, out io.Writer) e
 	}
 	ticker := time.NewTicker(sampleEvery)
 	defer ticker.Stop()
-	newCollector(dir).report(ctx, ticker.C, exp, identity(ctx, dir, version, localName(ctx)))
+	c := newCollector(dir)
+	// The login item starts the new program once this one ends.
+	if program, err := os.Executable(); err == nil {
+		c.replaced = watchProgram(program)
+	}
+	c.report(ctx, ticker.C, exp, identity(ctx, dir, version, localName(ctx)))
 	return nil
 }
 
 // report samples at each tick and sends the samples a minute at a time, until
-// ctx ends. Sending runs apart, so that a slow service can't delay sampling.
-func (c *collector) report(ctx context.Context, ticks <-chan time.Time, exp *otlpmetrichttp.Exporter, from *resource.Resource) {
+// ctx ends or the program is replaced. Sending runs apart, so that a slow service can't delay sampling.
+func (c *collector) report(ctx context.Context, ticks <-chan time.Time, exp sender, from *resource.Resource) {
 	sending, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
 	// Room for one batch besides the one being sent; more are dropped.
 	queue, done := make(chan []Snapshot, 1), make(chan struct{})
 	go func() {
 		defer close(done)
+		log := newLog(c.dataDir)
 		for batch := range queue {
-			// Failures are dropped: nothing is kept or written to disk.
-			_ = exp.Export(sending, readings(from, batch))
+			// Failed readings are dropped, not kept or written to disk.
+			err := exp.send(sending, readings(from, batch))
+			// Cut short by stopping says nothing about the service.
+			if sending.Err() == nil {
+				log.note(err)
+			}
 		}
 	}()
 
 	c.cpu() // the counters need a starting point
 	var batch []Snapshot
-	for ctx.Err() == nil {
+	for replaced := false; !replaced && ctx.Err() == nil; {
 		select {
 		case <-ctx.Done():
 		case <-ticks:
@@ -112,6 +122,7 @@ func (c *collector) report(ctx context.Context, ticks <-chan time.Time, exp *otl
 				}
 				batch = nil
 			}
+			replaced = c.replaced != nil && c.replaced()
 		}
 	}
 
@@ -199,12 +210,13 @@ func readings(from *resource.Resource, samples []Snapshot) *metricdata.ResourceM
 
 // newExporter sends to exactly this URL with exactly these headers. Every
 // option that an OTEL_* variable could set is given here.
-func newExporter(ctx context.Context, endpoint string, headers map[string]string) (*otlpmetrichttp.Exporter, error) {
+func newExporter(ctx context.Context, endpoint string, headers map[string]string) (sender, error) {
 	u, err := url.Parse(endpoint)
 	if err != nil {
-		return nil, errors.New("the metrics URL can't be read")
+		return sender{}, errors.New("the metrics URL can't be read")
 	}
-	return otlpmetrichttp.New(ctx,
+	last := &exactly{url: u}
+	exp, err := otlpmetrichttp.New(ctx,
 		otlpmetrichttp.WithEndpointURL(endpoint),
 		otlpmetrichttp.WithHeaders(headers),
 		// Without this, OTEL_EXPORTER_OTLP_CERTIFICATE breaks an http URL.
@@ -215,23 +227,36 @@ func newExporter(ctx context.Context, endpoint string, headers map[string]string
 		}),
 		otlpmetrichttp.WithHTTPClient(&http.Client{
 			Timeout:   10 * time.Second,
-			Transport: exactly{u},
+			Transport: last,
 			// A redirect could take the key somewhere else.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}),
 	)
+	return sender{exp, last}, err
 }
 
 // exactly sends each request to the URL as given: the exporter would drop its query.
-type exactly struct{ url *url.URL }
+// It remembers how the last attempt went.
+type exactly struct {
+	url    *url.URL
+	status int
+	err    error
+}
 
-func (e exactly) RoundTrip(r *http.Request) (*http.Response, error) {
+func (e *exactly) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
 	r.URL, r.Host = e.url, e.url.Host
 	resp, err := http.DefaultTransport.RoundTrip(r)
 	if err != nil {
+		// Running out of time doesn't replace the reason found before.
+		if r.Context().Err() == nil {
+			e.status, e.err = 0, err
+		} else if e.status == 0 && e.err == nil {
+			e.err = context.Canceled
+		}
 		return nil, temporary{err}
 	}
+	e.status, e.err = resp.StatusCode, nil
 	return resp, nil
 }
 
@@ -274,11 +299,12 @@ func hostID(dataDir string) string {
 
 // Forget deletes what the reporter keeps in the data folder.
 func Forget(dataDir string) error {
-	err := os.Remove(filepath.Join(dataDir, hostIDFile))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
+	for _, name := range []string{hostIDFile, logFile} {
+		if err := os.Remove(filepath.Join(dataDir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
-	return err
+	return nil
 }
 
 func localName(ctx context.Context) string {

@@ -41,7 +41,7 @@ func service(t *testing.T, answer func()) (*httptest.Server, chan received) {
 
 // reporting starts a reporter whose clock moves 10 seconds at each sample, and
 // whose Mac is busy a quarter of the time.
-func reporting(t *testing.T, endpoint string, headers map[string]string) (tick func(), stop func()) {
+func reporting(t *testing.T, endpoint string, headers map[string]string, with ...func(*collector)) (tick func(), stop func()) {
 	t.Helper()
 	c, _ := setUp(t, func(string) string { return "" })
 	at, ticks := now, [4]uint32{}
@@ -52,6 +52,9 @@ func reporting(t *testing.T, endpoint string, headers map[string]string) (tick f
 		ticks[2] += 75 // idle
 		ticks[3] += 1  // nice
 		return ticks, true
+	}
+	for _, f := range with {
+		f(c)
 	}
 	exp, err := newExporter(context.Background(), endpoint, headers)
 	if err != nil {
