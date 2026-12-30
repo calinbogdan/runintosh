@@ -32,8 +32,8 @@ before=$(mac_state)
 pass "help"
 
 # --allow-public-repo skips the GitHub lookup, so this does not depend on the network.
-"$bin" init --yes --use runner,sandcastle --device dedicated --repo example/app \
-  --allow-public-repo --start boot --jobs 2 --keep-awake >/dev/null
+OTEL_EXPORTER_OTLP_METRICS_HEADERS="dd-api-key=smoke-secret" "$bin" init --yes --use runner,sandcastle --device dedicated --repo example/app \
+  --allow-public-repo --start boot --jobs 2 --keep-awake --metrics-endpoint https://example.com/v1/metrics >/dev/null
 equals uses.0 "$(saved uses.0)" runner
 equals uses.1 "$(saved uses.1)" sandcastle
 equals repo "$(saved runner.repo)" example/app
@@ -41,6 +41,11 @@ equals start "$(saved runner.start)" boot
 equals jobs "$(saved runner.jobs)" 2
 equals run_in "$(saved run_in)" direct
 equals keep_awake "$(saved keep_awake)" true
+equals metrics "$(saved metrics.endpoint)" https://example.com/v1/metrics
+key="$XDG_CONFIG_HOME/runintosh/metrics-headers"
+equals headers "$(cat "$key")" dd-api-key=smoke-secret
+equals "key file permissions" "$(stat -f %Lp "$key")" 600
+if grep -q smoke-secret "$config"; then fail "the key is in the config"; fi
 pass "choices are saved to the default location"
 
 vm_args=(--yes --use sandcastle --device personal --run-in linux-vm)
@@ -93,6 +98,7 @@ if "$bin" reset >/dev/null 2>&1 </dev/null; then fail "reset did not ask first";
 [ -e "$config" ] || fail "reset deleted the config without confirmation"
 "$bin" reset --yes >/dev/null
 [ ! -e "$config" ] || fail "reset kept the config"
+[ ! -e "$key" ] || fail "reset kept the metrics key"
 "$bin" reset --yes | grep -q "Nothing to reset" || fail "a second reset should find nothing"
 pass "reset"
 

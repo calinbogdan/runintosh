@@ -40,6 +40,8 @@ type Config struct {
 	RunIn     string   `json:"run_in"`
 	VM        *VM      `json:"vm,omitempty"`
 	KeepAwake bool     `json:"keep_awake"`
+	// Metrics is nil while they are off.
+	Metrics *Metrics `json:"metrics,omitempty"`
 }
 
 type Runner struct {
@@ -53,6 +55,12 @@ type Runner struct {
 
 // Count is how many runners to register.
 func (r Runner) Count() int { return max(1, r.Jobs) }
+
+// Metrics is where to send them. The headers, which hold the key, are kept in
+// their own file: see HeadersPath.
+type Metrics struct {
+	Endpoint string `json:"endpoint"`
+}
 
 type VM struct {
 	CPUs     int `json:"cpus"`
@@ -143,6 +151,14 @@ func (c Config) Validate(h host.Info) error {
 	if err := oneOf("run-in", c.RunIn, RunDirect, RunLinuxVM); err != nil {
 		return err
 	}
+	if c.Metrics != nil {
+		if !c.RunnerHere() {
+			return errors.New("metrics need a runner that runs directly on this Mac")
+		}
+		if err := ValidateEndpoint(c.Metrics.Endpoint); err != nil {
+			return err
+		}
+	}
 	if c.RunIn == RunLinuxVM {
 		if why := h.VMUnsupported(); why != "" {
 			return errors.New(why)
@@ -215,16 +231,21 @@ func Save(path string, c Config) error {
 	if err != nil {
 		return err
 	}
+	return replace(path, append(data, '\n'))
+}
+
+// replace writes a file that only the user can read, all at once.
+func replace(path string, data []byte) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".config-*")
+	tmp, err := os.CreateTemp(dir, ".runintosh-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(append(data, '\n')); err != nil {
+	if _, err := tmp.Write(data); err != nil {
 		tmp.Close()
 		return err
 	}

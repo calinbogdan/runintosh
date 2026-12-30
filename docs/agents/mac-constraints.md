@@ -47,6 +47,8 @@ Sources: `man launchd.plist`, `man setrlimit`, [apple/container](https://github.
 - **VMs cannot start on GitHub-hosted Macs.** `container` installs and its service starts, but booting fails because `kern.hv_support` is 0. Test anything inside the VM on a physical Mac.
 - **Untested:** the GitHub runner and Sandcastle inside an apple/container VM. Prove both before building on them.
 
+- **Whole-Mac CPU time comes only from the Mach call `host_statistics`.** No sysctl has it, and `ps` averages over up to a minute. Releases are built without cgo, so runintosh calls it through [purego](https://github.com/ebitengine/purego).
+
 ## Homebrew
 
 Sources: [installation](https://docs.brew.sh/Installation), [taps](https://docs.brew.sh/Taps), [acceptable formulae](https://docs.brew.sh/Acceptable-Formulae).

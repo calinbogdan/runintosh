@@ -35,7 +35,7 @@ To run just one part again:
 | `runintosh workflows` | Move workflow jobs to this Mac |
 | `runintosh start` | Run jobs in this window, if you chose to start the runner yourself |
 | `runintosh status` | Watch this Mac's runners and jobs live |
-| `runintosh reset` | Undo the setup and delete your answers and job history |
+| `runintosh reset` | Undo the setup and delete your answers, job history and metrics key |
 
 ## Watch your jobs
 
@@ -60,6 +60,43 @@ It doesn't need a GitHub login. To print the status once instead, run `runintosh
 The runner deletes its logs after 30 days, so `runintosh setup` adds a login item that records finished jobs every hour. If you start the runner yourself, `runintosh start` and `runintosh status` record them instead.
 
 If you set up your runner with an older version, run `runintosh setup` again to add the login item and look up how your jobs ran on GitHub. Prices are built in, so a price change on GitHub arrives with a `runintosh` update, and applies to jobs recorded from then on.
+
+## Send metrics
+
+`runintosh init` asks whether to send metrics about your Mac to a service you choose, such as PostHog, Datadog or your own OpenTelemetry collector. They are off unless you say yes, and only offered for a runner that runs directly on the Mac.
+
+You give it two things:
+
+- **The metrics URL:** the full OTLP over HTTP URL your service takes metrics on, such as `http://localhost:4318/v1/metrics` for a local collector. It is used exactly as given.
+- **Headers:** whatever your service needs to accept them, as `name=value,name=value`. PostHog uses `Authorization=Bearer <token>`, Datadog `dd-api-key=<key>`. A local collector usually needs none.
+
+`runintosh setup` then adds a login item that reads your Mac every 10 seconds and sends the readings once a minute. To turn it off, run `runintosh init`, answer no, and run `runintosh setup`.
+
+To do the same without questions, pass the headers in a variable, which other programs can't read from the command line:
+
+```sh
+OTEL_EXPORTER_OTLP_METRICS_HEADERS="dd-api-key=$KEY" \
+  runintosh init --yes --metrics-endpoint https://example.com/v1/metrics
+runintosh setup
+```
+
+`--metrics-endpoint ""` turns them off.
+
+### What is sent
+
+| Metric | What it is |
+|---|---|
+| `runintosh.mac.cpu.utilization` | Share of all cores in use, from 0 to 1 |
+| `runintosh.mac.memory.usage` | Memory in use, in bytes |
+| `runintosh.mac.memory.limit` | Memory the Mac has, in bytes |
+| `runintosh.mac.disk.free` | Free disk space, in bytes |
+
+Each reading carries the Mac's local name, a random ID that tells two Macs with the same name apart, and the runintosh version. Readings of your runners and jobs aren't sent yet. When they are, they will carry the names of runners, the repository, workflows and jobs, and job results, but never branch or step names.
+
+- **Jobs can read the key.** It is saved in a file only your user can read, and jobs run as you. Use a key that can only send data.
+- **Use `https`** for anything that isn't on this Mac. With `http`, the key and readings aren't encrypted.
+- **Nothing is stored.** Readings that can't be sent after a few tries are dropped.
+- **Add a "no data" alert** in your service: a Mac that is off or asleep can't tell you so.
 
 ## Good to know
 

@@ -61,11 +61,13 @@ type collector struct {
 	workers   map[string]*worker
 	ledger    *ledger.Ledger
 	recorded  Finished // the newest finished job when the ledger was read
+	cpuTicks  func() ([4]uint32, bool)
+	ticks     *[4]uint32 // the previous reading of cpuTicks
 }
 
 func newCollector(dataDir string) *collector {
 	return &collector{
-		dataDir: dataDir, cores: runtime.NumCPU(), now: time.Now, processes: processes,
+		dataDir: dataDir, cores: runtime.NumCPU(), now: time.Now, processes: processes, cpuTicks: cpuTicks,
 		history: map[string]*history{}, workers: map[string]*worker{},
 	}
 }

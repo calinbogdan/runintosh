@@ -57,6 +57,9 @@ func (f *fakeAsk) Choose(title, _ string, o []prompt.Option, cur string) (string
 func (f *fakeAsk) Text(title, _, cur string, _ func(string) error) (string, error) {
 	return answer(f, title, cur)
 }
+func (f *fakeAsk) Secret(title, _, cur string, _ func(string) error) (string, error) {
+	return answer(f, title, cur)
+}
 func (f *fakeAsk) Confirm(title, _ string, cur bool) (bool, error) { return answer(f, title, cur) }
 
 type fakeMac struct {
@@ -64,6 +67,8 @@ type fakeMac struct {
 	records   bool
 	autoLogin string
 	noTools   bool
+	reporting string // the config the reporter was started with
+	reports   int    // how often it was started
 }
 
 func (*fakeMac) Hostname() string               { return "Ana's Mac" }
@@ -74,6 +79,14 @@ func (*fakeMac) OpenLoginSettings()             {}
 func (m *fakeMac) KeepAwake(on bool) error      { m.awake = on; return nil }
 func (m *fakeMac) KeepsAwake() bool             { return m.awake }
 func (m *fakeMac) RecordJobs(on bool) error     { m.records = on; return nil }
+func (m *fakeMac) Reporting() bool              { return m.reporting != "" }
+func (m *fakeMac) Report(cfg string) error {
+	m.reporting = cfg
+	if cfg != "" {
+		m.reports++
+	}
+	return nil
+}
 
 // fakeGitHub is one repository, me/app, with a runner list and workflows.
 type fakeGitHub struct {

@@ -62,6 +62,11 @@ func (s *script) Text(title, _, cur string, validate func(string) error) (string
 	return cur, validate(cur)
 }
 
+// Secret is scripted like Text: it only differs in what the terminal shows.
+func (s *script) Secret(title, help, cur string, validate func(string) error) (string, error) {
+	return s.Text(title, help, cur, validate)
+}
+
 func (s *script) Confirm(title, _ string, cur bool) (bool, error) {
 	a, err := s.answer(title)
 	if a != nil {
