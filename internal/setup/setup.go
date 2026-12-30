@@ -63,6 +63,9 @@ type command struct {
 	out     io.Writer
 	// onlineWait is how long to wait for the runner to reach GitHub.
 	onlineWait time.Duration
+	// testWait is how long the test reading of the metrics may take.
+	testWait time.Duration
+	version  string // of the running program
 }
 
 func newCommand(ctx context.Context, out io.Writer) (command, error) {
@@ -75,16 +78,17 @@ func newCommand(ctx context.Context, out io.Writer) (command, error) {
 	}
 	return command{
 		ctx: ctx, dataDir: dir, gh: github.New(ctx, dir, out), mac: thisMac{dataDir: dir},
-		ask: prompt.Terminal{}, isTTY: prompt.IsTTY, out: out, onlineWait: 45 * time.Second,
+		ask: prompt.Terminal{}, isTTY: prompt.IsTTY, out: out, onlineWait: 45 * time.Second, testWait: 8 * time.Second,
 	}, nil
 }
 
 // Run executes `runintosh setup` with the arguments after "setup".
-func Run(ctx context.Context, args []string, out io.Writer) error {
+func Run(ctx context.Context, args []string, version string, out io.Writer) error {
 	c, err := newCommand(ctx, out)
 	if err != nil {
 		return err
 	}
+	c.version = version
 	return c.setup(args)
 }
 
@@ -232,7 +236,7 @@ func (c command) plan(cfg config.Config, current []*runner.Runner) {
 		c.printf("  • keep this Mac awake while it is plugged in and you are logged in")
 	}
 	if sendsMetrics(cfg) {
-		c.printf("  • add a login item that will send how busy this Mac and its runners are, and its free disk space, to %s", cfg.Metrics.Endpoint)
+		c.printf("  • add a login item that will send how busy this Mac and its runners are, and its free disk space, to %s", config.Redacted(cfg.Metrics.Endpoint))
 	} else if c.mac.Reporting() {
 		c.printf("  • stop sending metrics, and remove that login item and its key")
 	}

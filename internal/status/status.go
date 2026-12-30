@@ -64,7 +64,9 @@ type collector struct {
 	ledger    *ledger.Ledger
 	recorded  Finished // the newest finished job when the ledger was read
 	cpuTicks  func() ([4]uint32, bool)
-	ticks     *[4]uint32 // the previous reading of cpuTicks
+	// replaced says when the reporter must end for a new version to start.
+	replaced func() bool
+	ticks    *[4]uint32 // the previous reading of cpuTicks
 	// What each process had used at the reporter's previous sample, and when.
 	previous map[int]time.Duration
 	measured time.Time

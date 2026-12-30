@@ -57,10 +57,10 @@ func main() {
 			if allowPublic {
 				setupArgs = append(setupArgs, "--allow-public-repo")
 			}
-			return setup.Run(ctx, setupArgs, os.Stdout)
+			return setup.Run(ctx, setupArgs, version, os.Stdout)
 		}))
 	case "setup":
-		exit(setup.Run(ctx, args, os.Stdout))
+		exit(setup.Run(ctx, args, version, os.Stdout))
 	case "workflows":
 		exit(setup.Workflows(ctx, args, os.Stdout))
 	case "start":
