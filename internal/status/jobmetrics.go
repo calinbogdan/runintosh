@@ -47,7 +47,7 @@ func (c *collector) follow(r *runner.Runner) *history {
 	return h
 }
 
-// startJobs notes what the logs already hold, none of which is reported.
+// startJobs notes what the logs already hold, which isn't reported.
 func (c *collector) startJobs() {
 	c.since = c.now()
 	runners, err := runner.LoadAll(c.dataDir)
@@ -57,7 +57,11 @@ func (c *collector) startJobs() {
 	for _, r := range runners {
 		// There can be a month of logs; the newest hold a job that is running.
 		c.history[r.Dir] = &history{tail: tail{}, first: firstUseful(logFiles(r.Dir, listenerLog), 1)}
-		c.follow(r).done = nil
+		h := c.follow(r)
+		// A job can end while this runs. The logs count in whole seconds, so one
+		// logged in the starting second is taken to have ended before the start:
+		// better missed than sent again by a restarted reporter.
+		h.done = slices.DeleteFunc(h.done, func(f Finished) bool { return !f.Ended.After(c.since) })
 	}
 }
 
@@ -162,24 +166,19 @@ func (c *collector) ended(at time.Time) []endedJob {
 // "" unless that log can be told apart and names the same job.
 func workflowName(dir string, f Finished) string {
 	var file string
-	for _, path := range logFiles(dir, workerLog) { // oldest first
-		t := logTime(path, workerLog)
-		if t.Before(f.Started.Add(-3*time.Second)) || t.After(f.Ended) {
-			continue
-		}
+	for _, path := range workerLogs(dir, f) {
 		// The worker starts just after the job is noted; a later log in the
 		// same span is the next job's.
 		file = path
-		if !t.Before(f.Started) {
+		if !logTime(path, workerLog).Before(f.Started) {
 			break
 		}
 	}
-	w := worker{tail: tail{}}
-	if file != "" {
-		w.tail.read(file, w.line)
-	}
-	if w.job.Name != f.Name {
+	if file == "" {
 		return ""
 	}
-	return w.job.Workflow
+	if w := readWorker(file); w.job.Name == f.Name {
+		return w.job.Workflow
+	}
+	return ""
 }

@@ -47,14 +47,14 @@ func service(t *testing.T, answer func()) (*httptest.Server, chan received) {
 }
 
 // reporting starts a reporter whose clock moves 10 seconds at each sample, and
-// whose Mac is busy a quarter of the time.
-func reporting(t *testing.T, endpoint string, headers map[string]string, with ...func(*collector)) (tick func(), stop func()) {
+// whose Mac is busy a quarter of the time. stop returns why it ended.
+func reporting(t *testing.T, endpoint string, headers map[string]string, with ...func(*collector)) (tick func(), stop func() error) {
 	t.Helper()
 	c, _ := setUp(t, func(string) string { return "" })
 	return start(t, c, endpoint, headers, with...)
 }
 
-func start(t *testing.T, c *collector, endpoint string, headers map[string]string, with ...func(*collector)) (tick func(), stop func()) {
+func start(t *testing.T, c *collector, endpoint string, headers map[string]string, with ...func(*collector)) (tick func(), stop func() error) {
 	t.Helper()
 	// The reporter reads the clock as it starts, so the first sample is at +10s.
 	at, ticks := now.Add(-10*time.Second), [4]uint32{}
@@ -75,19 +75,22 @@ func start(t *testing.T, c *collector, endpoint string, headers map[string]strin
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	every, done := make(chan time.Time), make(chan struct{})
+	var ended error
 	go func() {
-		c.report(ctx, every, exp, identity(context.Background(), c.dataDir, "v1.2.3", "mini"))
+		ended = c.report(ctx, every, exp, identity(context.Background(), c.dataDir, "v1.2.3", "mini"))
 		close(done)
 	}()
-	stop = func() {
+	stop = func() error {
 		cancel()
 		select {
 		case <-done:
 		case <-time.After(10 * time.Second):
 			t.Error("the reporter didn't stop")
+			return nil
 		}
+		return ended
 	}
-	t.Cleanup(stop)
+	t.Cleanup(func() { _ = stop() })
 	return func() {
 		t.Helper()
 		select {
@@ -422,5 +425,33 @@ func TestReportsAMacWithNoRunner(t *testing.T) {
 	check(t, got, "jobs.running", six(0))
 	if len(got["mac.cpu.utilization"]) != 6 {
 		t.Errorf("no Mac readings: %v", got)
+	}
+}
+
+// ps counts a process's age in whole seconds, rounded down, so one that looks
+// younger than the interval may have been there at the previous sample.
+func TestAProcessSeenBeforeIsNotCountedTwice(t *testing.T) {
+	for name, c2 := range map[string]struct {
+		age           string
+		seconds, want float64
+	}{
+		"the same process":   {"00:10", 101, 1},
+		"its ID was reused":  {"00:10", 3, 3},
+		"surely a later one": {"00:08", 101, 101},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, _ := setUp(t, nil)
+			dir := runner.Dir(c.dataDir, 1)
+			ps := line(51, 1, 51, "01:00", 100, 1024, dir+"/bin/Runner.Listener run")
+			c.processes = func(context.Context) ([]process, error) { return parseProcesses(ps), nil }
+			c.cores = 1000 // so that nothing reaches the cap
+			c.sample(context.Background())
+			c.now = func() time.Time { return now.Add(10500 * time.Millisecond) }
+			ps = line(51, 1, 51, c2.age, c2.seconds, 1024, dir+"/bin/Runner.Listener run")
+			got := c.sample(context.Background()).load.runners[0].cpu
+			if want := c2.want / 10.5 / 1000; math.Abs(got-want) > 1e-9 {
+				t.Errorf("cpu is %v, want %v", got, want)
+			}
+		})
 	}
 }

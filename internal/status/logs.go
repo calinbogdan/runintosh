@@ -168,6 +168,13 @@ var (
 	stepLine  = regexp.MustCompile(` StepsRunner\] Processing step: DisplayName='(.*?)'?$`)
 )
 
+// readWorker reads the whole of one worker's log.
+func readWorker(file string) *worker {
+	w := &worker{tail: tail{}}
+	w.tail.read(file, w.line)
+	return w
+}
+
 func (w *worker) update(dir string) {
 	for _, f := range logFiles(dir, workerLog) {
 		// Older logs belong to earlier jobs. ps rounds the start to a second.

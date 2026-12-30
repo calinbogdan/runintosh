@@ -47,8 +47,13 @@ Sources: `man launchd.plist`, `man setrlimit`, [apple/container](https://github.
 - **VMs cannot start on GitHub-hosted Macs.** `container` installs and its service starts, but booting fails because `kern.hv_support` is 0. Test anything inside the VM on a physical Mac.
 - **Untested:** the GitHub runner and Sandcastle inside an apple/container VM. Prove both before building on them.
 
-- **Whole-Mac CPU time comes only from the Mach call `host_statistics`.** No sysctl has it, and `ps` averages over up to a minute. Releases are built without cgo, so runintosh calls it through [purego](https://github.com/ebitengine/purego).
-- **One process's CPU use over an interval comes from `ps`'s `time` column**, its total so far to a hundredth of a second, read twice. A process that has ended takes its total with it, so sums over processes lean low.
+## Measuring use
+
+Sources: `man ps`, `<mach/mach_host.h>` in the macOS SDK, and measurements on an Apple Silicon Mac with macOS 26.6.2 on 2026-12-30.
+
+- **runintosh reads whole-Mac CPU time with the Mach call `host_statistics`.** No sysctl was found that has it (measured), and `ps`'s percentage averages over up to a minute. Releases are built without cgo, so runintosh calls it through [purego](https://github.com/ebitengine/purego).
+- **Those counters are cached.** Measured: they stayed unchanged for up to 1 s at a time, so two reads close together can be equal. Sample further apart than that.
+- **One process's CPU use over an interval comes from `ps`'s `time` column**, its total so far (user and system) to a hundredth of a second, read twice. A process that has ended takes its total with it, so sums over processes lean low. `etime`, its age, is in whole seconds.
 
 ## Homebrew
 

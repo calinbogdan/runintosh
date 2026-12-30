@@ -291,3 +291,31 @@ func TestReportsJobsOfAnAddedRunnerAndAtStop(t *testing.T) {
 		"duration job=last,repository=me/app,result=Succeeded,runner=mini": {22: 1},
 	})
 }
+
+// The reporter's start and the end of a job can share a second.
+func TestAJobEndingAsTheReporterStartsIsSentOnce(t *testing.T) {
+	c, write := setUp(t, nil)
+	scripted(c, func(int) string { return "" })
+	// Started half way through second 0.
+	write(listenerFile, running(-10, "before")+completed(0, "before", "Succeeded"))
+	srv, got := service(t, nil)
+	tick, stop := start(t, c, srv.URL, nil, func(c *collector) {
+		clock, started := c.now, false
+		c.now = func() time.Time {
+			at := clock().Add(500 * time.Millisecond)
+			if !started {
+				started = true
+				// Logged after the start was noted, before the logs are read.
+				write(listenerFile, running(1, "during")+completed(1, "during", "Succeeded"))
+			}
+			return at
+		}
+	})
+	tick()
+	stop()
+	out := map[string]map[int]float64{}
+	jobSeries(t, next(t, got), out)
+	checkAll(t, out, map[string]map[int]float64{
+		"duration job=during,repository=me/app,result=Succeeded,runner=mini": {1: 0},
+	})
+}

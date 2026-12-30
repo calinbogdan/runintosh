@@ -153,7 +153,7 @@ func (c Config) Validate(h host.Info) error {
 	}
 	if c.Metrics != nil {
 		if !c.RunnerHere() {
-			return errors.New("metrics need a runner that runs directly on this Mac")
+			return ErrMetricsNeedRunner
 		}
 		if err := ValidateEndpoint(c.Metrics.Endpoint); err != nil {
 			return err

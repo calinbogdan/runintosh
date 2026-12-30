@@ -2,6 +2,8 @@ package status
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +15,8 @@ import (
 
 	collector_ "go.opentelemetry.io/proto/slim/otlp/collector/metrics/v1"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/calinbogdan/runintosh/internal/config"
 )
 
 // echo answers with the request's headers, as a careless service might.
@@ -75,12 +79,21 @@ func TestSendTestSaysWhyItFailed(t *testing.T) {
 
 func TestSendTestSendsOneReading(t *testing.T) {
 	srv, got := service(t, nil)
-	host, err := SendTest(context.Background(), srv.URL, nil, t.TempDir(), "v1.2.3")
+	// setup runs this every time, so no finished job may go with it.
+	c, write := setUp(t, nil)
+	write(listenerFile, running(-60, "old")+completed(-50, "old", "Succeeded"))
+	host, err := SendTest(context.Background(), srv.URL, nil, c.dataDir, "v1.2.3")
 	if err != nil || host == "" {
 		t.Fatalf("%q, %v", host, err)
 	}
-	if n := len(points(t, next(t, got))["runintosh.mac.memory.limit"]); n != 1 {
+	all := points(t, next(t, got))
+	if n := len(all["runintosh.mac.memory.limit"]); n != 1 {
 		t.Fatalf("%d readings", n)
+	}
+	for name := range all {
+		if !strings.HasPrefix(name, "runintosh.mac.") {
+			t.Errorf("sent %s", name)
+		}
 	}
 }
 
@@ -199,7 +212,66 @@ func TestReportStopsOnceItsProgramIsReplaced(t *testing.T) {
 			if n := len(points(t, next(t, got))["runintosh.mac.memory.limit"]); n != 4 {
 				t.Fatalf("%d samples", n)
 			}
-			stop()
+			// An error, so that the login item starts the new program.
+			if err := stop(); !errors.Is(err, errReplaced) {
+				t.Errorf("ended with %v", err)
+			}
 		})
+	}
+}
+
+func TestAStalledRequestLeavesTheLastOneATry(t *testing.T) {
+	var requests atomic.Int32
+	hang := make(chan struct{})
+	srv, got := service(t, func() {
+		if requests.Add(1) == 1 {
+			<-hang
+		}
+	})
+	t.Cleanup(func() { close(hang) })
+	tick, stop := reporting(t, srv.URL, nil)
+	for range perRequest {
+		tick()
+	}
+	next(t, got) // now stalled
+	tick()
+	began := time.Now()
+	stop()
+	if waited := time.Since(began); waited > lastSend+2*time.Second {
+		t.Fatalf("waited %v", waited)
+	}
+	if n := len(points(t, next(t, got))["runintosh.mac.cpu.utilization"]); n != 1 {
+		t.Fatalf("%d samples", n)
+	}
+}
+
+// The login item restarts the reporter unless it ends without an error.
+func TestOnlyMetricsBeingOffEndsTheReporterWell(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "config.json")
+	cfg := config.Config{}
+	if err := config.Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := Report(context.Background(), []string{"--config", path}, "v1", io.Discard); err != nil {
+		t.Errorf("with metrics off: %v", err)
+	}
+	cfg.Metrics = &config.Metrics{Endpoint: "http://127.0.0.1:1/v1/metrics"}
+	if err := config.Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	stopped, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := Report(stopped, []string{"--config", path}, "v1", io.Discard); !errors.Is(err, context.Canceled) {
+		t.Errorf("stopped: %v", err)
+	}
+}
+
+func TestAHungToolIsGivenUpOn(t *testing.T) {
+	defer func(was time.Duration) { toolTimeout = was }(toolTimeout)
+	toolTimeout = 100 * time.Millisecond
+	began := time.Now()
+	if _, err := output(context.Background(), "/bin/sleep", "10"); err == nil || time.Since(began) > 5*time.Second {
+		t.Fatalf("after %v: %v", time.Since(began), err)
 	}
 }
