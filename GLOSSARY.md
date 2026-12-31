@@ -31,3 +31,11 @@ _Avoid_: Managed mode; "managed" describes an orchestrator we host
 **Approved source**:
 A repository or organisation that the owner has allowed, on the Mac itself, to run jobs on that node. For an organisation, this means its private repositories.
 _Avoid_: Allowlist, trusted repo
+
+**Community**:
+The free, open source edition of the self-hosted orchestrator, with everything a team needs to run its own Macs.
+_Avoid_: Free tier, open source version
+
+**Enterprise**:
+The paid edition of the self-hosted orchestrator. It adds what a larger company needs to control, or prove, what its people do.
+_Avoid_: Pro, premium; using it for the managed service
