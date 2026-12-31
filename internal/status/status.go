@@ -49,6 +49,8 @@ type Snapshot struct {
 	Finished []Finished // newest first
 	// Savings is nil if the history can't be read.
 	Savings *ledger.Summary
+	// load is set only in the reporter's samples.
+	load load
 }
 
 // collector takes snapshots, remembering how far it has read each log.
@@ -63,6 +65,10 @@ type collector struct {
 	recorded  Finished // the newest finished job when the ledger was read
 	cpuTicks  func() ([4]uint32, bool)
 	ticks     *[4]uint32 // the previous reading of cpuTicks
+	// What each process had used at the reporter's previous sample, and when.
+	previous map[int]time.Duration
+	measured time.Time
+	elapsed  time.Duration // between the last two samples
 }
 
 func newCollector(dataDir string) *collector {
@@ -97,15 +103,10 @@ func (c *collector) snapshot(ctx context.Context) (Snapshot, error) {
 			s.Finished = append(s.Finished, f)
 		}
 
-		out := Runner{Name: r.Name, Repo: r.Repo, State: stopped}
-		for _, p := range all {
-			if r.Owns(p.command, "Runner.Worker") {
-				out.State, out.Job = busy, c.job(r, h, all, p, s.At)
-				break
-			}
-			if r.Owns(p.command, "Runner.Listener") {
-				out.State = idle
-			}
+		state, _, w := find(r, all)
+		out := Runner{Name: r.Name, Repo: r.Repo, State: state}
+		if w != nil {
+			out.Job = c.job(r, h, all, *w, s.At)
 		}
 		s.Runners = append(s.Runners, out)
 	}
@@ -126,6 +127,23 @@ func (c *collector) snapshot(ctx context.Context) (Snapshot, error) {
 		s.Savings = &sum
 	}
 	return s, nil
+}
+
+// find returns what a runner is doing, and its listener and worker if they run.
+func find(r *runner.Runner, all []process) (s state, listener, worker *process) {
+	s = stopped
+	for i := range all {
+		switch p := &all[i]; {
+		case r.Owns(p.command, "Runner.Worker"):
+			s, worker = busy, p
+		case r.Owns(p.command, "Runner.Listener"):
+			listener = p
+			if s == stopped {
+				s = idle
+			}
+		}
+	}
+	return s, listener, worker
 }
 
 func (c *collector) job(r *runner.Runner, h *history, all []process, p process, now time.Time) *Job {
