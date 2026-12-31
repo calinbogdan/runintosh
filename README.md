@@ -35,6 +35,7 @@ To run just one part again:
 | `runintosh workflows` | Move workflow jobs to this Mac |
 | `runintosh start` | Run jobs in this window, if you chose to start the runner yourself |
 | `runintosh status` | Watch this Mac's runners and jobs live |
+| `runintosh telemetry` | Choose where to send metrics, or turn them off |
 | `runintosh reset` | Undo the setup and delete your answers, job history, metrics key and log |
 
 ## Watch your jobs
@@ -65,12 +66,14 @@ If you set up your runner with an older version, run `runintosh setup` again to 
 
 `runintosh init` asks whether to send metrics about your Mac to a service you choose, such as PostHog, Datadog or your own OpenTelemetry collector. They are off unless you say yes, and only offered for a runner that runs directly on the Mac.
 
+If your runner is already set up, run `runintosh telemetry` instead. It asks only about metrics, applies your answers straight away and leaves the runner alone.
+
 You give it two things:
 
 - **The metrics URL:** the full OTLP over HTTP URL your service takes metrics on, such as `http://localhost:4318/v1/metrics` for a local collector. It is used exactly as given.
 - **Headers:** whatever your service needs to accept them, as `name=value,name=value`. PostHog uses `Authorization=Bearer <token>`, Datadog `dd-api-key=<key>`. A local collector usually needs none.
 
-`runintosh setup` then adds a login item that reads your Mac and its runners every 10 seconds and sends the readings once a minute. To turn it off, run `runintosh init`, answer no, and run `runintosh setup`.
+`runintosh setup` then adds a login item that reads your Mac and its runners every 10 seconds and sends the readings once a minute. To turn it off, run `runintosh telemetry` and answer no.
 
 To do the same without questions, pass the headers in a variable, which other programs can't read from the command line:
 

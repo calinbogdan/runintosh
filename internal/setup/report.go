@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
 	"github.com/calinbogdan/runintosh/internal/config"
+	"github.com/calinbogdan/runintosh/internal/runner"
 	"github.com/calinbogdan/runintosh/internal/status"
 )
 
@@ -57,12 +59,41 @@ func (c command) testReading(endpoint, path string) {
 		return
 	case err != nil:
 		c.printf("Warning: the test reading failed: %v.", err)
-		c.printf("To change the URL or the headers, run runintosh init, then runintosh setup. Jobs aren't affected.")
+		c.printf("To change the URL or the headers, run: runintosh telemetry. Jobs aren't affected.")
 	default:
 		c.printf("✓ Sent a test reading. Now check your tool for runintosh.mac.memory.limit with host.name %q.", host)
 		c.printf("  A success reply doesn't prove it arrived: some services give one even for a wrong key.")
 	}
 	c.printf("If sending fails later, the reason is logged in %s", status.LogPath(c.dataDir))
+}
+
+// Telemetry applies the saved metrics choices, and nothing else.
+func Telemetry(ctx context.Context, path, version string, out io.Writer) error {
+	c, err := newCommand(ctx, out)
+	if err != nil {
+		return err
+	}
+	c.version = version
+	return c.telemetry(path)
+}
+
+func (c command) telemetry(path string) error {
+	cfg, err := config.Load(path)
+	if err != nil {
+		return err
+	}
+	runners, err := runner.LoadAll(c.dataDir)
+	if err != nil {
+		return err
+	}
+	if sendsMetrics(cfg) && len(runners) == 0 {
+		c.printf("Saved. This Mac has no runner yet, so sending starts when you set it up: runintosh setup")
+		return nil
+	}
+	if !sendsMetrics(cfg) {
+		c.printf("Metrics are off.")
+	}
+	return c.setUpReporter(cfg, path)
 }
 
 func (c command) stopReporting() error {

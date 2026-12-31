@@ -173,11 +173,10 @@ func (c command) run(args []string) error {
 		}
 		cfg.Metrics = nil
 	}
-	if cfg.Metrics == nil {
-		headers = ""
-	}
-	if _, err := config.ParseHeaders(headers); err != nil {
-		return err
+	if cfg.Metrics != nil {
+		if _, err := config.ParseHeaders(headers); err != nil {
+			return err
+		}
 	}
 	if err := cfg.Validate(c.host); err != nil {
 		return err
@@ -201,11 +200,7 @@ func (c command) run(args []string) error {
 			return err
 		}
 	}
-	// Before the config, which is what turns metrics on.
-	if err := config.SaveHeaders(*path, headers); err != nil {
-		return err
-	}
-	if err := config.Save(*path, cfg); err != nil {
+	if err := saveChoices(*path, cfg, headers); err != nil {
 		return err
 	}
 	fmt.Fprintf(c.out, "Saved to %s\n", *path)
@@ -221,6 +216,18 @@ func (c command) run(args []string) error {
 		return nil
 	}
 	return c.setUp(*path, *allowPublic)
+}
+
+// saveChoices saves the config and its headers, which are removed if metrics are off.
+func saveChoices(path string, cfg config.Config, headers string) error {
+	if cfg.Metrics == nil {
+		headers = ""
+	}
+	// Before the config, which is what turns metrics on.
+	if err := config.SaveHeaders(path, headers); err != nil {
+		return err
+	}
+	return config.Save(path, cfg)
 }
 
 // serviceOf is the service that metrics go to, or "" while they are off.
@@ -329,13 +336,13 @@ func (c command) askAll(cfg *config.Config, headers *string, savedFor string, aw
 	}
 
 	if cfg.RunnerHere() {
-		return c.askMetrics(cfg, headers, savedFor)
+		return c.askMetrics(cfg, headers, savedFor, cfg.Metrics != nil)
 	}
 	return nil
 }
 
-func (c command) askMetrics(cfg *config.Config, headers *string, savedFor string) error {
-	on, err := c.ask.Confirm("Send metrics about this Mac?", "To a service you choose, such as PostHog, Datadog, Dash0 or your own OpenTelemetry collector.", cfg.Metrics != nil)
+func (c command) askMetrics(cfg *config.Config, headers *string, savedFor string, on bool) error {
+	on, err := c.ask.Confirm("Send metrics about this Mac?", "To a service you choose, such as PostHog, Datadog, Dash0 or your own OpenTelemetry collector.", on)
 	if err != nil {
 		return err
 	}
@@ -487,16 +494,21 @@ func (c command) summary(cfg config.Config) {
 		line("Metrics", "off")
 	} else {
 		line("Metrics", config.Redacted(cfg.Metrics.Endpoint))
-		fmt.Fprintln(c.out, "\n  Metrics carry this Mac's name and a random ID, the names of its runners, repository,\n  workflows and jobs, and job results. Never branch or step names.")
-		fmt.Fprintln(c.out, "  Jobs run as you, so they can read the key. Use one that can only send data.")
-		if config.Unencrypted(cfg.Metrics.Endpoint) {
-			fmt.Fprintln(c.out, "  Warning: http to another machine isn't encrypted, so the key and readings can be read on the way.")
-		}
+		c.metricsNotice(cfg.Metrics.Endpoint)
 	}
 	if cfg.Runner != nil && cfg.Runner.Start == config.StartBoot && c.host.FileVaultOn {
 		fmt.Fprintln(c.out, "\n  FileVault is on. Turn it off in System Settings before automatic login can work.")
 	}
 	fmt.Fprintln(c.out)
+}
+
+// metricsNotice says what is sent, and who can read the key.
+func (c command) metricsNotice(endpoint string) {
+	fmt.Fprintln(c.out, "\n  Metrics carry this Mac's name and a random ID, the names of its runners, repository,\n  workflows and jobs, and job results. Never branch or step names.")
+	fmt.Fprintln(c.out, "  Jobs run as you, so they can read the key. Use one that can only send data.")
+	if config.Unencrypted(endpoint) {
+		fmt.Fprintln(c.out, "  Warning: http to another machine isn't encrypted, so the key and readings can be read on the way.")
+	}
 }
 
 func flagSet(fs *flag.FlagSet, name string) bool {

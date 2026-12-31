@@ -66,7 +66,7 @@ func Report(ctx context.Context, args []string, version string, out io.Writer) e
 	}
 	// No error, so that the login item leaves it stopped.
 	if cfg.Metrics == nil {
-		fmt.Fprintln(out, "Metrics are off; turn them on with: runintosh init")
+		fmt.Fprintln(out, "Metrics are off; turn them on with: runintosh telemetry")
 		return nil
 	}
 	saved, err := config.LoadHeaders(*path)
