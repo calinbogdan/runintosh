@@ -105,6 +105,9 @@ func TestSavedKeyIsNotSentToAnotherService(t *testing.T) {
 	if headers(t, path) != "" {
 		t.Fatal("the key was kept for another service")
 	}
+	if !strings.Contains(output(c), "for another service, so they are removed") {
+		t.Errorf("not said:\n%s", output(c))
+	}
 }
 
 func TestMetricsWithoutQuestions(t *testing.T) {
@@ -188,3 +191,13 @@ func TestMetricsNotAskedWithoutADirectRunner(t *testing.T) {
 }
 
 func exists(path string) bool { _, err := os.Stat(path); return err == nil }
+
+func TestTheSummaryHidesKeysInTheURL(t *testing.T) {
+	c, _, path := start(t, mini, nil)
+	if err := c.run([]string{"--yes", "--config", path, "--use", "runner", "--device", "personal", "--repo", "me/app", "--metrics-endpoint", "https://me:s3cret@example.com/v1/metrics?key=s3cret"}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(output(c), "s3cret") || !strings.Contains(output(c), "https://example.com/v1/metrics") {
+		t.Fatal(output(c))
+	}
+}

@@ -149,4 +149,9 @@ func TestReportPlistIsValidWithAwkwardPaths(t *testing.T) {
 	if out, err := exec.Command("/usr/bin/plutil", "-lint", path).CombinedOutput(); err != nil {
 		t.Fatalf("%s", out)
 	}
+	// Restarted after a failure or an update, but not once metrics are off.
+	out, err := exec.Command("/usr/bin/plutil", "-extract", "KeepAlive", "json", "-o", "-", path).Output()
+	if err != nil || string(out) != `{"SuccessfulExit":false}` {
+		t.Errorf("KeepAlive is %s, %v", out, err)
+	}
 }

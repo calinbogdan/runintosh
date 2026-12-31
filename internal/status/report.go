@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,12 +29,14 @@ import (
 const (
 	sampleEvery = 10 * time.Second
 	perRequest  = 6 // one request a minute
-	// psTimeout keeps a hung ps from stopping the Mac's readings.
-	psTimeout = 5 * time.Second
 	// lastSend is how long stopping may wait for what is left to be sent.
 	lastSend   = 3 * time.Second
 	hostIDFile = "host-id"
 )
+
+// errReplaced makes the reporter end with an error, so that the login item
+// starts it again.
+var errReplaced = errors.New("runintosh was replaced; the login item starts the new one")
 
 // Report executes `runintosh report`, the reporter that a login item runs.
 func Report(ctx context.Context, args []string, version string, out io.Writer) error {
@@ -61,8 +64,10 @@ func Report(ctx context.Context, args []string, version string, out io.Writer) e
 	if err != nil {
 		return err
 	}
+	// No error, so that the login item leaves it stopped.
 	if cfg.Metrics == nil {
-		return errors.New("metrics are off; turn them on with: runintosh init")
+		fmt.Fprintln(out, "Metrics are off; turn them on with: runintosh init")
+		return nil
 	}
 	saved, err := config.LoadHeaders(*path)
 	if err != nil {
@@ -87,33 +92,47 @@ func Report(ctx context.Context, args []string, version string, out io.Writer) e
 	if program, err := os.Executable(); err == nil {
 		c.replaced = watchProgram(program)
 	}
-	c.report(ctx, ticker.C, exp, identity(ctx, dir, version, localName(ctx)))
-	return nil
+	return c.report(ctx, ticker.C, exp, identity(ctx, dir, version, localName(ctx)))
 }
 
 // report samples at each tick and sends the samples a minute at a time, until
-// ctx ends or the program is replaced. Sending runs apart, so that a slow service can't delay sampling.
-func (c *collector) report(ctx context.Context, ticks <-chan time.Time, exp sender, from *resource.Resource) {
+// ctx ends or the program is replaced, and returns which. Sending runs apart, so
+// that a slow service can't delay sampling.
+func (c *collector) report(ctx context.Context, ticks <-chan time.Time, exp sender, from *resource.Resource) error {
 	sending, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
 	// Room for one batch besides the one being sent; more are dropped.
 	queue, done := make(chan []Snapshot, 1), make(chan struct{})
+	// What is left when stopping, and until when it may be tried. Set before
+	// queue is closed.
+	var last []Snapshot
+	var deadline time.Time
 	go func() {
 		defer close(done)
 		log := newLog(c.dataDir)
-		for batch := range queue {
+		send := func(ctx context.Context, batch []Snapshot) {
 			// Failed readings are dropped, not kept or written to disk.
-			err := exp.send(sending, readings(from, batch))
+			err := exp.send(ctx, readings(from, batch))
 			// Cut short by stopping says nothing about the service.
-			if sending.Err() == nil {
+			if ctx.Err() == nil {
 				log.note(err)
 			}
+		}
+		for batch := range queue {
+			send(sending, batch)
+		}
+		if len(last) > 0 {
+			ctx, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
+			defer cancel()
+			send(ctx, last)
 		}
 	}()
 
 	c.cpu() // the counters need a starting point
+	c.startJobs()
 	var batch []Snapshot
-	for replaced := false; !replaced && ctx.Err() == nil; {
+	replaced := false
+	for !replaced && ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
 		case <-ticks:
@@ -129,24 +148,42 @@ func (c *collector) report(ctx context.Context, ticks <-chan time.Time, exp send
 		}
 	}
 
-	timeout := time.AfterFunc(lastSend, cancel)
-	defer timeout.Stop()
-	if len(batch) > 0 {
-		select {
-		case queue <- batch:
-		case <-sending.Done():
-		}
+	// A job may have ended since the last sample.
+	if ended := c.ended(c.measured); len(ended) > 0 {
+		final := noLoad()
+		final.ended = ended
+		batch = append(batch, Snapshot{
+			Mac:  Mac{CPU: unknown, MemoryUsed: unknown, MemoryTotal: unknown, DiskFree: unknown},
+			load: final,
+		})
 	}
+	deadline = time.Now().Add(lastSend)
+	// The request in flight may be stalled: it gets half, so that what is left
+	// still gets a try.
+	timeout := time.AfterFunc(lastSend/2, cancel)
+	defer timeout.Stop()
+	select {
+	case waiting := <-queue:
+		batch = append(waiting, batch...)
+	default:
+	}
+	last = batch
 	close(queue)
 	<-done
+	if replaced {
+		return errReplaced
+	}
+	return ctx.Err()
 }
 
 // load is what the runners are using at one sample. unknown marks what couldn't
 // be read.
 type load struct {
-	limit, running int // registered runners, and those with a job
-	all            usage
-	runners        []runnerLoad // only those that are known to be up or stopped
+	registered, running int // runners, and those of them with a job
+	all                 usage
+	runners             []runnerLoad // only those that are known to be up or stopped
+	jobs                []runningJob
+	ended               []endedJob // since the previous sample
 }
 
 // usage is CPU as a share of the whole Mac, and memory in bytes.
@@ -161,26 +198,34 @@ type runnerLoad struct {
 	usage
 }
 
-// sample reads the whole Mac and its runners. It leaves the job history alone.
+// noLoad is a load of which nothing has been read.
+func noLoad() load {
+	return load{registered: unknown, running: unknown, all: usage{unknown, unknown}}
+}
+
+// sample reads the whole Mac, its runners and their jobs. It leaves the job
+// history alone.
 func (c *collector) sample(ctx context.Context) Snapshot {
 	// A sample that is being taken when told to stop is still worth having.
 	ctx = context.WithoutCancel(ctx)
 	s := Snapshot{At: c.now()}
 	s.load = c.runnerLoad(ctx, s.At)
+	// After ps, so that a job which has left it is found in the logs.
+	s.load.ended = c.ended(s.At)
 	s.Mac = macUsage(ctx, nil, c.cores, c.dataDir)
 	s.Mac.CPU = c.cpu()
 	return s
 }
 
 func (c *collector) runnerLoad(ctx context.Context, at time.Time) load {
-	out := load{limit: unknown, running: unknown, all: usage{unknown, unknown}}
+	out := noLoad()
 	// Read every time, as setup adds and removes runners.
 	runners, err := runner.LoadAll(c.dataDir)
 	if err != nil {
 		return out
 	}
-	out.limit = len(runners)
-	ctx, cancel := context.WithTimeout(ctx, psTimeout)
+	out.registered = len(runners)
+	ctx, cancel := context.WithTimeout(ctx, toolTimeout)
 	defer cancel()
 	all, err := c.processes(ctx)
 	if err != nil {
@@ -196,6 +241,7 @@ func (c *collector) runnerLoad(ctx context.Context, at time.Time) load {
 		one := runnerLoad{name: r.Name, repo: r.Repo, up: state != stopped, usage: usage{unknown, unknown}}
 		if state == busy {
 			out.running++
+			out.jobs = append(out.jobs, c.running(r, all, *worker, at, timed))
 		}
 		root := listener
 		if root == nil {
@@ -237,6 +283,10 @@ func (c *collector) measure(all []process, at time.Time) bool {
 		next[p.pid] = p.cpuTime
 		switch {
 		case !timed:
+		// ps rounds age down to a second, so within a second of the interval it
+		// can't say whether the process is new. The difference leans low.
+		case seen && p.age > c.elapsed-time.Second && p.cpuTime >= before:
+			p.used = p.cpuTime - before
 		// Younger than the interval: new, even if an ended process had its ID.
 		case p.age < c.elapsed:
 			p.used = p.cpuTime
@@ -283,63 +333,64 @@ func (c *collector) cpu() float64 {
 // readings turns samples into gauges, one data point for each sample. A number
 // that couldn't be read is left out.
 func readings(from *resource.Resource, samples []Snapshot) *metricdata.ResourceMetrics {
-	var cpu []metricdata.DataPoint[float64]
-	var used, limit, free []metricdata.DataPoint[int64]
-	var allCPU, runnerCPU []metricdata.DataPoint[float64]
-	var allMemory, running, registered, up, runnerMemory []metricdata.DataPoint[int64]
-	whole := func(to *[]metricdata.DataPoint[int64], at time.Time, v int64, attrs ...attribute.KeyValue) {
-		if v != unknown {
-			*to = append(*to, metricdata.DataPoint[int64]{Attributes: attribute.NewSet(attrs...), Time: at, Value: v})
-		}
-	}
-	share := func(to *[]metricdata.DataPoint[float64], at time.Time, v float64, attrs ...attribute.KeyValue) {
-		if v != unknown {
-			*to = append(*to, metricdata.DataPoint[float64]{Attributes: attribute.NewSet(attrs...), Time: at, Value: v})
-		}
-	}
+	var g gauges
 	for _, s := range samples {
 		if s.Mac.CPU != unknown {
-			cpu = append(cpu, metricdata.DataPoint[float64]{Time: s.At, Value: s.Mac.CPU / 100})
+			point(&g, "mac.cpu.utilization", "1", s.At, s.Mac.CPU/100)
 		}
-		whole(&used, s.At, s.Mac.MemoryUsed)
-		whole(&limit, s.At, s.Mac.MemoryTotal)
-		whole(&free, s.At, s.Mac.DiskFree)
-		share(&allCPU, s.At, s.load.all.cpu)
-		whole(&allMemory, s.At, s.load.all.memory)
-		whole(&running, s.At, int64(s.load.running))
-		whole(&registered, s.At, int64(s.load.limit))
+		point(&g, "mac.memory.usage", "By", s.At, s.Mac.MemoryUsed)
+		point(&g, "mac.memory.limit", "By", s.At, s.Mac.MemoryTotal)
+		point(&g, "mac.disk.free", "By", s.At, s.Mac.DiskFree)
+		point(&g, "runners.cpu.utilization", "1", s.At, s.load.all.cpu)
+		point(&g, "runners.memory.usage", "By", s.At, s.load.all.memory)
+		point(&g, "jobs.running", "{job}", s.At, int64(s.load.running))
+		point(&g, "jobs.limit", "{job}", s.At, int64(s.load.registered))
 		for _, r := range s.load.runners {
 			attrs := []attribute.KeyValue{attribute.String("runner", r.name), attribute.String("repository", r.repo)}
 			var on int64
 			if r.up {
 				on = 1
 			}
-			whole(&up, s.At, on, attrs...)
-			share(&runnerCPU, s.At, r.cpu, attrs...)
-			whole(&runnerMemory, s.At, r.memory, attrs...)
+			point(&g, "runner.up", "1", s.At, on, attrs...)
+			point(&g, "runner.cpu.utilization", "1", s.At, r.cpu, attrs...)
+			point(&g, "runner.memory.usage", "By", s.At, r.memory, attrs...)
+		}
+		for _, j := range s.load.jobs {
+			point(&g, "job.cpu.utilization", "1", s.At, j.cpu, j.attributes()...)
+			point(&g, "job.memory.usage", "By", s.At, j.memory, j.attributes()...)
+		}
+		// At the time each ended, so that two alike don't become one.
+		for _, j := range s.load.ended {
+			point(&g, "job.duration", "s", j.at, j.duration.Seconds(), j.attributes()...)
+			if j.used != unknown {
+				point(&g, "job.cpu.time", "s", j.at, j.used.Seconds(), j.attributes()...)
+			}
+			point(&g, "job.memory.peak", "By", j.at, j.peak, j.attributes()...)
 		}
 	}
-	var all []metricdata.Metrics
-	add := func(name, unit string, data metricdata.Aggregation, points int) {
-		if points > 0 {
-			all = append(all, metricdata.Metrics{Name: "runintosh." + name, Unit: unit, Data: data})
-		}
-	}
-	add("mac.cpu.utilization", "1", metricdata.Gauge[float64]{DataPoints: cpu}, len(cpu))
-	add("mac.memory.usage", "By", metricdata.Gauge[int64]{DataPoints: used}, len(used))
-	add("mac.memory.limit", "By", metricdata.Gauge[int64]{DataPoints: limit}, len(limit))
-	add("mac.disk.free", "By", metricdata.Gauge[int64]{DataPoints: free}, len(free))
-	add("runners.cpu.utilization", "1", metricdata.Gauge[float64]{DataPoints: allCPU}, len(allCPU))
-	add("runners.memory.usage", "By", metricdata.Gauge[int64]{DataPoints: allMemory}, len(allMemory))
-	add("jobs.running", "{job}", metricdata.Gauge[int64]{DataPoints: running}, len(running))
-	add("jobs.limit", "{job}", metricdata.Gauge[int64]{DataPoints: registered}, len(registered))
-	add("runner.up", "1", metricdata.Gauge[int64]{DataPoints: up}, len(up))
-	add("runner.cpu.utilization", "1", metricdata.Gauge[float64]{DataPoints: runnerCPU}, len(runnerCPU))
-	add("runner.memory.usage", "By", metricdata.Gauge[int64]{DataPoints: runnerMemory}, len(runnerMemory))
 	return &metricdata.ResourceMetrics{
 		Resource:     from,
-		ScopeMetrics: []metricdata.ScopeMetrics{{Scope: instrumentation.Scope{Name: "runintosh"}, Metrics: all}},
+		ScopeMetrics: []metricdata.ScopeMetrics{{Scope: instrumentation.Scope{Name: "runintosh"}, Metrics: g}},
 	}
+}
+
+// gauges are the metrics of one request, in the order first read.
+type gauges []metricdata.Metrics
+
+// point adds a reading to its metric, unless it couldn't be read.
+func point[N int64 | float64](g *gauges, name, unit string, at time.Time, v N, attrs ...attribute.KeyValue) {
+	if v == unknown {
+		return
+	}
+	name = "runintosh." + name
+	i := slices.IndexFunc(*g, func(m metricdata.Metrics) bool { return m.Name == name })
+	if i < 0 {
+		i = len(*g)
+		*g = append(*g, metricdata.Metrics{Name: name, Unit: unit, Data: metricdata.Gauge[N]{}})
+	}
+	data := (*g)[i].Data.(metricdata.Gauge[N])
+	data.DataPoints = append(data.DataPoints, metricdata.DataPoint[N]{Attributes: attribute.NewSet(attrs...), Time: at, Value: v})
+	(*g)[i].Data = data
 }
 
 // newExporter sends to exactly this URL with exactly these headers. Every
@@ -349,7 +400,7 @@ func newExporter(ctx context.Context, endpoint string, headers map[string]string
 	if err != nil {
 		return sender{}, errors.New("the metrics URL can't be read")
 	}
-	last := &exactly{url: u}
+	last := &asGiven{url: u}
 	exp, err := otlpmetrichttp.New(ctx,
 		otlpmetrichttp.WithEndpointURL(endpoint),
 		otlpmetrichttp.WithHeaders(headers),
@@ -369,15 +420,15 @@ func newExporter(ctx context.Context, endpoint string, headers map[string]string
 	return sender{exp, last}, err
 }
 
-// exactly sends each request to the URL as given: the exporter would drop its query.
+// asGiven sends each request to the URL as given: the exporter would drop its query.
 // It remembers how the last attempt went.
-type exactly struct {
+type asGiven struct {
 	url    *url.URL
 	status int
 	err    error
 }
 
-func (e *exactly) RoundTrip(r *http.Request) (*http.Response, error) {
+func (e *asGiven) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
 	r.URL, r.Host = e.url, e.url.Host
 	resp, err := http.DefaultTransport.RoundTrip(r)

@@ -76,7 +76,8 @@ func (c command) stopReporting() error {
 	return nil
 }
 
-// reportPlist runs `runintosh report` at login, and again if it ends.
+// reportPlist runs `runintosh report` at login, and again if it ends with an
+// error. It ends without one only when metrics are off.
 func reportPlist(program, configPath, dataDir string) string {
 	return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -99,7 +100,10 @@ func reportPlist(program, configPath, dataDir string) string {
 	<key>RunAtLoad</key>
 	<true/>
 	<key>KeepAlive</key>
-	<true/>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
 </dict>
 </plist>
 `

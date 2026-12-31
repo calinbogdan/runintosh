@@ -3,6 +3,7 @@ package status
 import (
 	"encoding/json"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,18 +47,21 @@ func Record(dataDir string) (*ledger.Ledger, error) {
 
 // origin finds the workflow file and job key that a finished job came from.
 func origin(dir string, f Finished) (workflow, id string) {
-	for _, file := range logFiles(dir, workerLog) {
-		// The worker starts right after the listener notes the job.
-		if t := logTime(file, workerLog); t.Before(f.Started.Add(-3*time.Second)) || t.After(f.Ended) {
-			continue
-		}
-		w := worker{tail: tail{}}
-		w.tail.read(file, w.line)
-		if w.job.Name == f.Name {
+	for _, file := range workerLogs(dir, f) {
+		if w := readWorker(file); w.job.Name == f.Name {
 			return w.workflow, w.id
 		}
 	}
 	return "", ""
+}
+
+// workerLogs lists the logs that may be of the worker that ran f, oldest first.
+func workerLogs(dir string, f Finished) []string {
+	return slices.DeleteFunc(logFiles(dir, workerLog), func(file string) bool {
+		// The worker starts right after the listener notes the job.
+		t := logTime(file, workerLog)
+		return t.Before(f.Started.Add(-3*time.Second)) || t.After(f.Ended)
+	})
 }
 
 // workflowFile takes ci.yml from me/app/.github/workflows/ci.yml@refs/heads/main.

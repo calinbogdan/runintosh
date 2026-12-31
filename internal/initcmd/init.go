@@ -151,9 +151,8 @@ func (c command) run(args []string) error {
 		c.fillDefaults(&cfg)
 		if value, ok := os.LookupEnv(headersVar); ok {
 			headers = strings.TrimSpace(value)
-		} else if headers != "" && savedFor != "" && cfg.Metrics != nil && serviceOf(cfg.Metrics) != savedFor {
-			fmt.Fprintln(c.out, "The saved headers were for another service, so they are removed. Set "+headersVar+" to send new ones.")
-			headers = ""
+		} else {
+			c.dropForeignKey(&headers, savedFor, cfg.Metrics, "Set "+headersVar+" to send new ones.")
 		}
 	} else if err := c.askAll(&cfg, &headers, savedFor, awakeSet, *allowPublic); err != nil {
 		if errors.Is(err, prompt.ErrAborted) {
@@ -170,7 +169,7 @@ func (c command) run(args []string) error {
 	}
 	if !cfg.RunnerHere() {
 		if flagSet(fs, "metrics-endpoint") && *endpoint != "" {
-			return errors.New("metrics need a runner that runs directly on this Mac")
+			return config.ErrMetricsNeedRunner
 		}
 		cfg.Metrics = nil
 	}
@@ -234,6 +233,14 @@ func serviceOf(m *config.Metrics) string {
 		return ""
 	}
 	return u.Host
+}
+
+// dropForeignKey removes headers saved for a service other than m's, and says so.
+func (c command) dropForeignKey(headers *string, savedFor string, m *config.Metrics, next string) {
+	if *headers != "" && savedFor != "" && m != nil && serviceOf(m) != savedFor {
+		fmt.Fprintln(c.out, "The saved headers were for another service, so they are removed. "+next)
+		*headers = ""
+	}
 }
 
 func (c command) askAll(cfg *config.Config, headers *string, savedFor string, awakeSet, allowPublic bool) error {
@@ -306,7 +313,7 @@ func (c command) askAll(cfg *config.Config, headers *string, savedFor string, aw
 		}
 	}
 
-	if cfg.Has(config.UseRunner) && cfg.RunIn == config.RunDirect {
+	if cfg.RunnerHere() {
 		if cfg.Runner.Jobs, err = c.number("How many jobs can run at once?", "They share this Mac's cores, memory and your user account. Start with 1 or 2.", cfg.Runner.Jobs, config.ValidateJobs); err != nil {
 			return err
 		}
@@ -321,7 +328,7 @@ func (c command) askAll(cfg *config.Config, headers *string, savedFor string, aw
 		}
 	}
 
-	if cfg.Has(config.UseRunner) && cfg.RunIn == config.RunDirect {
+	if cfg.RunnerHere() {
 		return c.askMetrics(cfg, headers, savedFor)
 	}
 	return nil
@@ -345,9 +352,7 @@ func (c command) askMetrics(cfg *config.Config, headers *string, savedFor string
 		return err
 	}
 	cfg.Metrics = &config.Metrics{Endpoint: endpoint}
-	if savedFor != "" && serviceOf(cfg.Metrics) != savedFor {
-		*headers = ""
-	}
+	c.dropForeignKey(headers, savedFor, cfg.Metrics, "Enter new ones if this service needs them.")
 	*headers, err = c.ask.Secret("Which headers does your service need?",
 		"name=value,name=value, such as Authorization=Bearer <token>. Leave empty for none. Jobs can read them, so use a key that can only send data.",
 		*headers, func(s string) error { _, err := config.ParseHeaders(s); return err })
@@ -481,7 +486,7 @@ func (c command) summary(cfg config.Config) {
 	if cfg.Metrics == nil {
 		line("Metrics", "off")
 	} else {
-		line("Metrics", cfg.Metrics.Endpoint)
+		line("Metrics", config.Redacted(cfg.Metrics.Endpoint))
 		fmt.Fprintln(c.out, "\n  Metrics carry this Mac's name and a random ID, the names of its runners, repository,\n  workflows and jobs, and job results. Never branch or step names.")
 		fmt.Fprintln(c.out, "  Jobs run as you, so they can read the key. Use one that can only send data.")
 		if config.Unencrypted(cfg.Metrics.Endpoint) {

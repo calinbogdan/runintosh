@@ -11,6 +11,9 @@ import (
 	"strings"
 )
 
+// ErrMetricsNeedRunner refuses metrics where there is nothing to measure.
+var ErrMetricsNeedRunner = errors.New("metrics need a runner that runs directly on this Mac")
+
 // ValidateEndpoint checks the full URL that metrics are sent to.
 func ValidateEndpoint(s string) error {
 	u, err := url.Parse(s)

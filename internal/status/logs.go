@@ -156,12 +156,24 @@ type worker struct {
 	workflow, id string
 	// message collects the job's description while reading it; nil otherwise.
 	message []byte
+	// What the reporter has sampled of the job: when it last did, the CPU time
+	// used, and the most memory held.
+	seen time.Time
+	used time.Duration
+	peak int64
 }
 
 var (
 	logHeader = regexp.MustCompile(`^\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\dZ `)
 	stepLine  = regexp.MustCompile(` StepsRunner\] Processing step: DisplayName='(.*?)'?$`)
 )
+
+// readWorker reads the whole of one worker's log.
+func readWorker(file string) *worker {
+	w := &worker{tail: tail{}}
+	w.tail.read(file, w.line)
+	return w
+}
 
 func (w *worker) update(dir string) {
 	for _, f := range logFiles(dir, workerLog) {

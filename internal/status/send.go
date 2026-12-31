@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -27,7 +28,7 @@ const (
 // the service wrote or the URL: either could hold the key.
 type sender struct {
 	exp  *otlpmetrichttp.Exporter
-	last *exactly
+	last *asGiven
 }
 
 var rejected = regexp.MustCompile(`\((\d+) metric data points rejected\)`)
@@ -87,7 +88,10 @@ func SendTest(ctx context.Context, endpoint string, headers map[string]string, d
 		return "", err
 	}
 	host = localName(ctx)
-	sample := newCollector(dataDir).sample(ctx)
+	// The whole Mac only. A new collector would take every job in the logs for
+	// newly finished; CPU needs two readings.
+	sample := Snapshot{At: time.Now(), Mac: macUsage(ctx, nil, runtime.NumCPU(), dataDir), load: noLoad()}
+	sample.Mac.CPU = unknown
 	return host, s.send(ctx, readings(identity(ctx, dataDir, version, host), []Snapshot{sample}))
 }
 

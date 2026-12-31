@@ -105,12 +105,24 @@ If the test fails, `setup` says why and still sets up your runner. If sending fa
 | `runintosh.runner.up` | 1 if the runner is running, 0 if it has stopped |
 | `runintosh.runner.cpu.utilization` | Share of all cores used by one runner and its job, from 0 to 1 |
 | `runintosh.runner.memory.usage` | Memory used by one runner and its job, in bytes |
+| `runintosh.job.cpu.utilization` | Share of all cores used by a running job, from 0 to 1 |
+| `runintosh.job.memory.usage` | Memory used by a running job, in bytes |
+| `runintosh.job.duration` | How long a finished job took, in seconds |
+| `runintosh.job.cpu.time` | CPU time a finished job used, in seconds |
+| `runintosh.job.memory.peak` | The most memory a finished job was seen to use, in bytes |
 
 The `runintosh.runner.*` readings carry the runner's name and its repository. A stopped runner sends only `runner.up`.
 
-**Runner CPU figures lean low.** They come from the CPU time each process used between two readings, so a process that starts and ends in between is missed, as are many short compiler runs. The Mac's own CPU figure counts them. Runner memory adds up each process's memory, so memory that processes share is counted more than once.
+The `runintosh.job.*` readings carry the runner, repository, workflow and job, and the last three also the job's result, such as `Succeeded` or `Failed`. They are sent once, when the job ends.
 
-Each reading carries the Mac's local name, a random ID that tells two Macs with the same name apart, and the runintosh version. Readings of single jobs aren't sent yet. When they are, they will also carry the names of workflows and jobs, and job results, but never branch or step names.
+- **Short jobs have less.** A job that ran between two readings has only its duration and result.
+- **Details can be missing.** They come from the runner's own logs, whose format GitHub doesn't document. Anything that can't be read, or can't be tied to one job for sure, is left out.
+- **Jobs that were running when the reporter started** have no CPU time, and their peak memory covers only what was seen since.
+- **Jobs that ended while the reporter wasn't running are never sent**, and neither are those in a request that fails.
+
+**Job and runner CPU figures lean low.** They come from the CPU time each process used between two readings, so a process that starts and ends in between is missed, as are many short compiler runs. The Mac's own CPU figure counts them. Runner memory adds up each process's memory, so memory that processes share is counted more than once.
+
+Each reading carries the Mac's local name, a random ID that tells two Macs with the same name apart, and the runintosh version. Readings of jobs also carry the names of workflows and jobs, and job results, but never branch or step names.
 
 - **Jobs can read the key.** It is saved in a file only your user can read, and jobs run as you. Use a key that can only send data.
 - **Use `https`** for anything that isn't on this Mac. With `http`, the key and readings aren't encrypted.

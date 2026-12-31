@@ -32,8 +32,13 @@ type process struct {
 	command            string
 }
 
+// toolTimeout keeps a hung system tool from stopping the reporter's readings.
+var toolTimeout = 5 * time.Second
+
 // output runs a system tool in the C locale, so that numbers use a decimal point.
 func output(ctx context.Context, name string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, toolTimeout)
+	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	out, err := cmd.Output()
