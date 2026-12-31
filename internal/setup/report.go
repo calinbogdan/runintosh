@@ -1,11 +1,14 @@
 package setup
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 
 	"github.com/calinbogdan/runintosh/internal/config"
+	"github.com/calinbogdan/runintosh/internal/status"
 )
 
 const reportLabel = "com.runintosh.report"
@@ -13,24 +16,53 @@ const reportLabel = "com.runintosh.report"
 func sendsMetrics(cfg config.Config) bool { return cfg.Metrics != nil && cfg.RunnerHere() }
 
 // setUpReporter starts the reporter afresh, so that changed answers apply, or
-// removes it and its key.
+// removes it and its key. Metrics never block jobs, so what goes wrong here is
+// a warning, and the only error is being interrupted.
 func (c command) setUpReporter(cfg config.Config, path string) error {
 	if !sendsMetrics(cfg) {
-		if err := config.SaveHeaders(path, ""); err != nil {
-			return err
+		if err := errors.Join(config.SaveHeaders(path, ""), c.stopReporting()); err != nil {
+			c.printf("Warning: couldn't turn metrics off: %v", err)
 		}
-		return c.stopReporting()
+		return nil
 	}
 	// The login item runs from another folder.
 	abs, err := filepath.Abs(path)
+	if err == nil {
+		err = c.mac.Report(abs)
+	}
 	if err != nil {
-		return err
+		c.printf("Warning: couldn't add the login item that sends metrics: %v", err)
+	} else {
+		c.printf("✓ Sending metrics to %s every minute", config.Redacted(cfg.Metrics.Endpoint))
 	}
-	if err := c.mac.Report(abs); err != nil {
-		return fmt.Errorf("adding the login item that sends metrics: %w", err)
+	c.testReading(cfg.Metrics.Endpoint, path)
+	return c.ctx.Err()
+}
+
+// testReading tells the user now if the endpoint or the key is wrong.
+func (c command) testReading(endpoint, path string) {
+	ctx, cancel := context.WithTimeout(c.ctx, c.testWait)
+	defer cancel()
+	saved, err := config.LoadHeaders(path)
+	var headers map[string]string
+	if err == nil {
+		headers, err = config.ParseHeaders(saved)
 	}
-	c.printf("✓ Sending metrics to %s every minute", cfg.Metrics.Endpoint)
-	return nil
+	var host string
+	if err == nil {
+		host, err = status.SendTest(ctx, endpoint, headers, c.dataDir, c.version)
+	}
+	switch {
+	case c.ctx.Err() != nil:
+		return
+	case err != nil:
+		c.printf("Warning: the test reading failed: %v.", err)
+		c.printf("To change the URL or the headers, run runintosh init, then runintosh setup. Jobs aren't affected.")
+	default:
+		c.printf("✓ Sent a test reading. Now check your tool for runintosh.mac.memory.limit with host.name %q.", host)
+		c.printf("  A success reply doesn't prove it arrived: some services give one even for a wrong key.")
+	}
+	c.printf("If sending fails later, the reason is logged in %s", status.LogPath(c.dataDir))
 }
 
 func (c command) stopReporting() error {

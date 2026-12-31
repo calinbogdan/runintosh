@@ -1,18 +1,41 @@
 package setup
 
 import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/calinbogdan/runintosh/internal/config"
 )
 
-const endpoint = "https://example.com/v1/metrics"
+// metricsService answers every reading with status, and returns its URL, which
+// holds a key, and what it was sent.
+func metricsService(t *testing.T, status int) (endpoint string, requests *atomic.Int32) {
+	t.Helper()
+	requests = &atomic.Int32{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(status)
+		_ = r.Header.Write(w)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL + "/v1/metrics", requests
+}
 
 func withMetrics(t *testing.T, f fixture, on bool) {
+	t.Helper()
+	url, _ := metricsService(t, http.StatusOK)
+	sendingTo(t, f, url, on)
+}
+
+func sendingTo(t *testing.T, f fixture, endpoint string, on bool) {
 	t.Helper()
 	cfg := direct("me/app", config.StartManual)
 	headers := ""
@@ -32,7 +55,7 @@ func TestSetupTurnsTheReporterOnAndOff(t *testing.T) {
 	withMetrics(t, f, true)
 	f.run(f.setup, "--config", f.path)
 	// Even though the runner is started by hand.
-	if f.mac.reporting != f.path || !strings.Contains(f.output(), "send how busy this Mac and its runners are, and its free disk space, to "+endpoint) || strings.Contains(f.output(), "s3cret") {
+	if f.mac.reporting != f.path || !strings.Contains(f.output(), "send how busy this Mac and its runners are, and its free disk space, to http://127.0.0.1") || strings.Contains(f.output(), "s3cret") {
 		t.Fatalf("reporting %q:\n%s", f.mac.reporting, f.output())
 	}
 	f.run(f.setup, "--config", f.path)
@@ -50,6 +73,47 @@ func TestSetupTurnsTheReporterOnAndOff(t *testing.T) {
 	}
 }
 
+func TestSetupSendsATestReading(t *testing.T) {
+	f := start(t, direct("me/app", config.StartManual), map[string]any{"Choose workflow": false})
+	url, requests := metricsService(t, http.StatusOK)
+	sendingTo(t, f, url+"?key=s3cret", true)
+	f.run(f.setup, "--config", f.path)
+	out := f.output()
+	for _, want := range []string{"Sending metrics to " + url, "Sent a test reading", "runintosh.mac.memory.limit", "host.name", "doesn't prove", filepath.Join(f.dataDir, "metrics.log")} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in:\n%s", want, out)
+		}
+	}
+	if requests.Load() != 1 || strings.Contains(out, "s3cret") {
+		t.Fatalf("%d requests:\n%s", requests.Load(), out)
+	}
+}
+
+func TestAFailedTestReadingIsOnlyAWarning(t *testing.T) {
+	f := start(t, direct("me/app", config.StartManual), map[string]any{"Choose workflow": false})
+	url, _ := metricsService(t, http.StatusUnauthorized)
+	sendingTo(t, f, url+"?key=s3cret", true)
+	f.run(f.setup, "--config", f.path)
+	out := f.output()
+	if !strings.Contains(out, "the test reading failed: the service answered 401 Unauthorized") || strings.Contains(out, "s3cret") {
+		t.Fatal(out)
+	}
+	if f.installed() == nil || f.mac.reporting != f.path || !strings.Contains(out, "runintosh start") {
+		t.Fatalf("not set up:\n%s", out)
+	}
+}
+
+func TestAFailedReporterDoesNotStopSetup(t *testing.T) {
+	f := start(t, direct("me/app", config.StartManual), nil)
+	withMetrics(t, f, true)
+	f.mac.reportErr = errors.New("launchd said no")
+	f.run(f.setup, "--config", f.path)
+	// The workflows are still offered, after the warning.
+	if out := f.output(); !strings.Contains(out, "launchd said no") || !strings.Contains(out, "runintosh start") || !slices.ContainsFunc(f.ask.asked, func(q string) bool { return strings.HasPrefix(q, "Choose workflow") }) {
+		t.Fatal(out)
+	}
+}
+
 func TestDecliningStartsNoReporter(t *testing.T) {
 	f := start(t, direct("me/app", config.StartManual), map[string]any{"Set up this Mac": false})
 	withMetrics(t, f, true)
@@ -64,9 +128,11 @@ func TestResetRemovesEverythingTheReporterHad(t *testing.T) {
 	f.gh.user = "me"
 	withMetrics(t, f, true)
 	f.run(f.setup, "--yes", "--config", f.path)
-	// The reporter makes this when it first runs.
-	if err := os.WriteFile(filepath.Join(f.dataDir, "host-id"), []byte("abc\n"), 0o600); err != nil {
-		t.Fatal(err)
+	// The reporter makes these as it runs.
+	for _, name := range []string{"host-id", "metrics.log"} {
+		if err := os.WriteFile(filepath.Join(f.dataDir, name), []byte("abc\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	f.run(f.reset, "--yes", "--config", f.path)
 	if f.mac.reporting != "" || exists(f.dataDir) || exists(filepath.Dir(f.path)) {

@@ -31,6 +31,16 @@ func Unencrypted(endpoint string) bool {
 	return ip == nil || !ip.IsLoopback()
 }
 
+// Redacted is a valid endpoint without the parts that may hold a key.
+func Redacted(endpoint string) string {
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return "the metrics URL"
+	}
+	u.User, u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = nil, "", false, "", ""
+	return u.String()
+}
+
 var headerName = regexp.MustCompile("^[A-Za-z0-9!#$%&'*+.^_`|~-]+$")
 
 // ParseHeaders reads OTel's name=value,name=value form. Its errors never quote
