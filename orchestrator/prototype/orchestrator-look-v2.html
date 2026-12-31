@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<!-- PROTOTYPE, throwaway. Question (wayfinder #29): what does a small team see and do in the orchestrator?
+     Second round: ?variant=S is design A made simpler for non-technical people, ?variant=A is A as first shown. B and C are in v1. Also ?role= and ?scene=busy|empty.
+     All data is invented and lives in memory. Actions are simulated: a node "picks up" an action after 5 s. -->
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PROTOTYPE: orchestrator</title>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--paper:#e9ecf1;--sheet:#fbfcfd;--ink:#1c2340;--soft:#5a6280;--rule:#cdd3df;--run:#2456d6;--runbg:#dbe5ff;--good:#1d7a55;--hold:#8a5a00;--holdbg:#ffedc2;--bad:#b3243b;--badbg:#fde1e4}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.5 "Instrument Sans",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+h1,h2,h3,p,ul{margin:0;padding:0}ul{list-style:none}
+h1{font-size:26px;line-height:1.2;font-weight:700;letter-spacing:-.01em}h2{font-size:18px;line-height:1.3;font-weight:600}h3{font-size:15px;font-weight:600}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid #aab2c5;background:#fff;border-radius:6px;padding:4px 12px;font-weight:500;white-space:nowrap}
+button:hover{border-color:var(--ink)}
+button.main{background:var(--ink);border-color:var(--ink);color:#fff}
+button.danger{border-color:var(--bad);color:var(--bad)}button.danger.main{background:var(--bad);color:#fff}
+button.link{border:0;background:none;padding:0;color:var(--run);text-decoration:underline;text-underline-offset:3px;white-space:normal;text-align:left}
+:focus-visible{outline:3px solid var(--run);outline-offset:2px}
+.soft{color:var(--soft)}.small{font-size:13px}
+code{font:13px/1.5 ui-monospace,Menlo,monospace}
+.cmd{display:flex;gap:12px;align-items:center;justify-content:space-between;background:var(--ink);color:#fff;border-radius:6px;padding:10px 12px;margin-top:8px}
+.cmd code{overflow-wrap:anywhere}.cmd button{background:none;color:#fff;border-color:#7f88a8}
+.top{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:center;padding:12px 24px;background:var(--sheet);border-bottom:1px solid var(--rule)}
+.top strong{font-size:17px}.top nav{display:flex;gap:4px;flex:1}
+.top nav button{border-color:transparent;background:none}.top nav button[aria-current]{background:var(--paper);font-weight:600}
+main{padding:24px 24px 150px}
+.row{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}.between{justify-content:space-between}
+.st{display:inline-flex;align-items:center;gap:7px;font-weight:500;white-space:nowrap}
+.st i{width:11px;height:11px;border-radius:50%;border:2px solid currentColor;flex:none}
+.st.run{color:var(--run)}.st.run i{background:currentColor}
+.st.idle{color:var(--good)}
+.st.paused,.st.finishing{color:var(--hold)}.st.paused i{border-radius:2px;background:currentColor}.st.finishing i{border-radius:2px}
+.st.stopped{color:var(--bad)}.st.stopped i{border-radius:0;transform:rotate(45deg);background:currentColor}
+.st.unknown{color:var(--soft)}.st.unknown i{border-style:dashed}
+.note{padding:12px 14px;border-radius:6px;background:var(--holdbg);margin-top:12px}.note.bad{background:var(--badbg)}.note.info{background:var(--runbg)}
+.act{background:var(--runbg);border-radius:6px;padding:5px 10px;display:inline-flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
+table{border-collapse:collapse;width:100%}th{text-align:left;font-weight:500;color:var(--soft);font-size:13px}td,th{padding:9px 14px 9px 0;border-bottom:1px solid var(--rule);vertical-align:top}
+.scroll{overflow-x:auto}
+.meter{height:6px;background:#dfe4ed;border-radius:3px;overflow:hidden;margin-top:5px;min-width:90px}.meter b{display:block;height:100%;background:var(--run)}
+section{margin-top:32px}
+.runner{padding:14px 0;border-bottom:1px solid var(--rule);display:grid;grid-template-columns:minmax(180px,1fr) minmax(200px,1.3fr) 290px;gap:8px 20px;align-items:start}
+.facts{display:flex;flex-wrap:wrap;gap:12px 36px;margin-top:16px}.facts dt{font-size:13px;color:var(--soft)}.facts dd{margin:0;font-weight:600}
+/* A */
+.a{display:grid;grid-template-columns:290px minmax(0,1fr);padding:0;min-height:640px}
+.rail{padding:18px 12px 150px;border-right:1px solid var(--rule)}
+.rail>button{display:block;width:100%;text-align:left;border-color:transparent;background:none;padding:10px 12px;white-space:normal;margin-bottom:2px}
+.rail>button[aria-pressed=true]{background:var(--sheet);border-color:var(--rule)}
+.pips{display:flex;gap:5px;margin-top:4px}.pane{background:var(--sheet);padding:24px 28px 150px;min-width:0}
+/* B */
+.tl{background:var(--sheet);border-radius:10px;padding:16px 18px;margin-top:18px;overflow-x:auto}.tl>div{min-width:820px}
+.lane{display:grid;grid-template-columns:230px 1fr;align-items:center;gap:12px}
+.track{position:relative;height:38px;background:repeating-linear-gradient(90deg,#edf0f5 0 1px,transparent 1px 16.666%);border-bottom:1px solid #edf0f5}
+.bar{position:absolute;top:5px;bottom:5px;border-radius:4px;background:#c5cde0;padding:3px 7px;font-size:12.5px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.bar.f{background:var(--badbg);color:var(--bad);box-shadow:inset 0 0 0 1px var(--bad)}.bar.r{background:var(--run);color:#fff;border-radius:4px 0 0 4px}
+.bar.h{background:repeating-linear-gradient(135deg,#ffedc2 0 6px,#fff7e3 6px 12px);color:var(--hold)}.bar.o{background:repeating-linear-gradient(135deg,#dde1ea 0 6px,#eef0f5 6px 12px);color:var(--soft)}
+.nodehead{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;padding:16px 0 5px}
+.axis{display:flex;justify-content:space-between;font-size:12.5px;color:var(--soft)}
+.drawer{position:fixed;inset:0 0 0 auto;width:min(620px,100%);background:var(--sheet);box-shadow:-12px 0 40px #1c234033;overflow:auto;padding:22px 26px 150px;z-index:5}
+.drawer .runner{grid-template-columns:1fr}
+/* C */
+.c{max-width:1040px;margin:auto}
+.todo{background:var(--sheet);border-left:5px solid var(--bad);padding:14px 18px;margin-top:10px;display:flex;flex-wrap:wrap;gap:8px 20px;justify-content:space-between;align-items:center}.todo.hold{border-color:#d99a1c}
+.narrow{max-width:760px;margin:auto}.steps{counter-reset:s}.steps>li{counter-increment:s;padding:16px 0 16px 42px;position:relative;border-bottom:1px solid var(--rule)}.steps>li:before{content:counter(s);position:absolute;left:0;top:14px;width:27px;height:27px;border-radius:50%;background:var(--ink);color:#fff;text-align:center;line-height:27px;font-weight:600}
+dialog{border:0;border-radius:12px;padding:24px;max-width:500px;width:calc(100% - 32px);color:var(--ink);background:var(--sheet)}dialog::backdrop{background:#1c234088}dialog p{margin-top:10px}dialog .row{margin-top:20px;justify-content:flex-end}dialog ul{margin:8px 0 0 18px;list-style:disc}
+label{display:block;margin-top:14px;font-weight:500}select{border:1px solid #aab2c5;border-radius:6px;background:#fff;padding:5px 8px}
+.proto{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:9;background:#2b0f4d;color:#fff;border-radius:14px;padding:8px 12px;display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;justify-content:center;box-shadow:0 6px 24px #0005;font-size:13px;width:max-content;max-width:calc(100% - 16px)}
+.proto button,.proto select{background:#47246f;border-color:#8462ad;color:#fff;padding:3px 9px}.proto label{margin:0;display:flex;gap:6px;align-items:center}.proto b{min-width:150px;text-align:center}
+@media(max-width:760px){.a{grid-template-columns:1fr}.rail{border:0;padding-bottom:12px}.pane{padding:20px 16px 170px}.runner{grid-template-columns:1fr}main{padding:18px 14px 170px}.a{padding:0}.top{padding:10px 14px}}
+.big{display:flex;flex-wrap:wrap;gap:14px 24px;justify-content:space-between;align-items:center}
+.big h1{font-size:32px}.say{font-size:18px;margin-top:4px}
+.big button{padding:9px 18px;font-size:16px}
+.simple{max-width:760px}.simple section{margin-top:30px}
+.job{padding:14px 0;border-bottom:1px solid var(--rule)}.job .meter{height:8px;margin-top:9px}
+.note .row{margin-top:10px}
+details.more{margin-top:34px;border-top:1px solid var(--rule);padding-top:14px}details.more>summary,.note summary{cursor:pointer;font-weight:600;color:var(--run)}.note summary{margin-top:6px}
+.more .runner{grid-template-columns:1fr auto}
+.rail .soft,.rail .st{font-size:14px;margin-top:2px}
+</style>
+</head>
+<body><div id="app"></div><dialog id="dlg" aria-labelledby="dt"></dialog><div class="proto" id="proto"></div>
+<script>
+const Q=new URLSearchParams(location.search),V={S:'Simpler',A:'First version'};
+const S={variant:Q.get('variant')||'S',role:Q.get('role')||'admin',scene:Q.get('scene')||'busy',page:'home',node:'mini-1',open:null,joining:0};
+const rank={viewer:0,member:1,admin:2,owner:3},can=r=>rank[S.role]>=rank[r];
+const J=(name,wf,branch,step,min,usual)=>({name,wf,branch,step,min,usual});
+// past: [started min ago, length, ok?, name]
+const nodes=[
+ {id:'mini-1',kind:'Mac mini, M4 Pro',on:true,rc:true,ver:'0.6.0',next:'0.6.1',brew:false,by:'Ana Ruiz',cpu:71,mem:'31 of 48 GB',disk:'212 GB',cost:'$148',runners:[
+  {id:'mini-1-a',src:'fernhill/ios-app',st:'run',job:J('Unit tests','CI','fix/login-crash','Run xcodebuild test',9,14),past:[[168,16,1,'Unit tests'],[140,31,1,'Archive'],[88,15,0,'Unit tests'],[52,38,1,'Archive']]},
+  {id:'mini-1-b',src:'fernhill (organisation)',st:'run',job:J('Archive','Release','main','Export the archive',27,33),past:[[175,22,1,'Lint'],[120,44,1,'UI tests'],[60,28,1,'UI tests']]},
+  {id:'mini-1-c',src:'fernhill/design-kit',st:'stopped',since:36,job:null,past:[[150,18,1,'Snapshots'],[96,20,1,'Snapshots']]}]},
+ {id:'mini-2',kind:'Mac mini, M4',on:true,rc:true,ver:'0.6.0',next:'0.6.1',brew:true,by:'Tom Becker',cpu:38,mem:'14 of 24 GB',disk:'96 GB',cost:'$61',runners:[
+  {id:'mini-2-a',src:'fernhill/ios-app',st:'finishing',job:J('UI tests','CI','feature/offline-maps','Run xcodebuild test',21,29),past:[[160,30,1,'UI tests'],[101,29,1,'UI tests'],[58,30,0,'UI tests']]},
+  {id:'mini-2-b',src:'fernhill/backend',st:'paused',since:74,who:'Tom Becker',job:null,past:[[170,9,1,'Build'],[130,11,1,'Build'],[90,10,1,'Build']]}]},
+ {id:'studio',kind:'Mac Studio, M2 Ultra',on:false,seen:'13:52',ago:168-0,rc:true,ver:'0.5.4',next:'0.6.1',brew:false,by:'Ana Ruiz',cost:'$203',runners:[
+  {id:'studio-a',src:'fernhill (organisation)',st:'unknown',job:null,past:[[180,8,1,'Lint']]},
+  {id:'studio-b',src:'fernhill/ios-app',st:'unknown',job:null,past:[]}]},
+ {id:'priya-mbp',kind:'MacBook Pro, M3 Max',on:true,rc:false,ver:'0.6.1',next:null,brew:false,by:'Priya Nair',cpu:12,mem:'22 of 36 GB',disk:'340 GB',cost:'$9',runners:[
+  {id:'priya-mbp-a',src:'priyanair/side-project',st:'idle',job:null,past:[[112,12,1,'Build']]}]}];
+let n0=1;const A=(kind,node,runner,by,at,state,note)=>({id:n0++,kind,node,runner,by,at,state,note});
+let actions=[
+ A('pause','mini-2','mini-2-a','Ana Ruiz','16:35','picked','Waiting for UI tests to finish'),
+ A('resume','studio','studio-b','Ana Ruiz','14:05','waiting','Expires tomorrow at 14:05'),
+ A('resume','mini-1','mini-1-c','Tom Becker','16:12','failed','The runner stopped again straight after starting'),
+ A('update','mini-2',null,'Ana Ruiz','15:48','refused','Homebrew installed runintosh here, so Homebrew must update it'),
+ A('pause','mini-2','mini-2-b','Tom Becker','15:26','done',''),
+ A('update','studio',null,'Ana Ruiz','Tue 11:20','expired','The node didn’t come online within 24 hours'),
+ A('pause','mini-1','mini-1-a','Tom Becker','Mon 09:14','cancelled','Cancelled by Tom Becker')];
+let people=[['Ana Ruiz','ana@fernhill.example','owner'],['Priya Nair','priya@fernhill.example','admin'],['Tom Becker','tom@fernhill.example','member'],['Lena Vogt','lena@fernhill.example','viewer']];
+let invites=[['member','Ana Ruiz','Expires in 5 days','Not used yet'],['viewer','Ana Ruiz','','Accepted by Lena Vogt']];
+const N=id=>nodes.find(n=>n.id==id),R=id=>nodes.flatMap(n=>n.runners).find(r=>r.id==id),me={viewer:'Lena Vogt',member:'Tom Becker',admin:'Priya Nair',owner:'Ana Ruiz'};
+const word={run:'Running a job',idle:'Ready',paused:'Paused',finishing:'Pausing after this job',stopped:'Stopped',unknown:'Unknown'};
+const verb={pause:'Pause',resume:'Resume',update:'Update',stop:'Stop now'};
+const st=s=>`<span class="st ${s}"><i></i>${word[s]}</span>`;
+const nst=n=>n.on?`<span class="st idle"><i style="background:currentColor"></i>Online</span>`:`<span class="st stopped"><i></i>Offline since ${n.seen}</span>`;
+const b=(l,a,c='')=>`<button class="${c}" data-a="${a}">${l}</button>`;
+const cmd=t=>`<div class="cmd"><code>${t}</code><button data-a="copy">Copy</button></div>`;
+const live=(n,r)=>actions.find(a=>a.node==n&&a.runner==r&&a.state=='waiting');
+function controls(n,r){const w=live(n.id,r.id);
+ if(w)return `<span class="act">${verb[w.kind]} is waiting for ${n.id}${n.on?'':' to come online'}${can('member')?b('Cancel','cancel:'+w.id,'link'):''}</span>`;
+ if(!can('member')||!n.rc)return '';
+ if(!n.on)return b('Pause when it’s back',`do:pause:${n.id}:${r.id}`)+' '+b('Resume when it’s back',`do:resume:${n.id}:${r.id}`);
+ const stop=can('admin')&&r.job?' '+b('Stop now',`ask-stop:${n.id}:${r.id}`,'danger'):'';
+ if(r.st=='run')return b('Pause after this job',`do:pause:${n.id}:${r.id}`)+stop;
+ if(r.st=='finishing')return b('Keep running',`do:resume:${n.id}:${r.id}`)+stop;
+ if(r.st=='idle')return b('Pause',`do:pause:${n.id}:${r.id}`);
+ return b(r.st=='stopped'?'Try to resume again':'Resume',`do:resume:${n.id}:${r.id}`);}
+const jobLine=r=>r.job?`<div><strong>${r.job.name}</strong> on ${r.job.branch}</div><div class="soft small">${r.job.step}. ${r.job.min} min so far, usually ${r.job.usual}</div><div class="meter"><b style="width:${Math.min(100,r.job.min/r.job.usual*100)}%"></b></div>`
+ :r.st=='paused'?`<span class="soft">Paused by ${r.who||me[S.role]}. New jobs for it wait on GitHub.</span>`:r.st=='stopped'?'<span class="soft">Not taking jobs. Check it at the Mac with <code>runintosh status</code>.</span>':r.st=='unknown'?'<span class="soft">The Mac hasn’t reported since it went offline.</span>':'<span class="soft">Waiting for a job</span>';
+function updateBit(n){const w=live(n.id,null);if(w)return `<span class="act">Update is waiting for ${n.id}${n.on?'':' to come online'} ${can('admin')?b('Cancel','cancel:'+w.id,'link'):''}</span>`;
+ if(!n.next)return '';if(n.brew||!n.rc||!can('admin'))return `<span class="soft small">Version ${n.next} is available</span>`;return b(`Update to ${n.next}`,`do:update:${n.id}:`);}
+function notes(n){let h='';
+ if(!n.on)h+=`<div class="note bad"><strong>${n.id} hasn’t reported since ${n.seen}.</strong> It may be asleep, off or without internet. Its runners may still be taking jobs. Actions wait up to 24 hours for it.</div>`;
+ if(!n.rc)h+=`<div class="note info"><strong>Remote control is off.</strong> This Mac only reports. Its owner can turn remote control on at the Mac.</div>`;
+ const f=actions.find(a=>a.node==n.id&&a.state=='failed');if(f&&R(f.runner)?.st=='stopped')h+=`<div class="note bad"><strong>${f.runner} didn’t resume.</strong> ${f.note}.</div>`;
+ const u=actions.find(a=>a.node==n.id&&a.state=='refused');if(u)h+=`<div class="note"><strong>${n.id} refused the update.</strong> ${u.note}. Run this at the Mac:${cmd('brew upgrade runintosh')}</div>`;return h;}
+const lab={waiting:'Waiting for the node',picked:'In progress',done:'Done',failed:'Failed',refused:'Refused by the node',expired:'Expired',cancelled:'Cancelled'};
+function detail(n){return `<div class="row between"><div><h1>${n.id}</h1><div class="soft">${n.kind}, joined by ${n.by}</div></div><div class="row">${nst(n)}</div></div>
+ ${notes(n)}
+ <dl class="facts">${n.on?`<div><dt>CPU</dt><dd>${n.cpu}%</dd></div><div><dt>Memory</dt><dd>${n.mem}</dd></div><div><dt>Free disk</dt><dd>${n.disk}</dd></div>`:''}<div><dt>Cost on GitHub’s runners this month</dt><dd>${n.cost}</dd></div><div><dt>runintosh</dt><dd>${n.ver} ${updateBit(n)}</dd></div></dl>
+ <section><h2>Runners</h2>${n.runners.map(r=>`<div class="runner"><div><h3>${r.id}</h3><div class="soft small">${r.src}</div>${st(r.st)}</div><div>${jobLine(r)}</div><div class="row">${controls(n,r)}</div></div>`).join('')}
+ <p style="margin-top:12px">${b('Add or remove a runner','runnerhelp:'+n.id,'link')}</p></section>
+ <section><h2>Finished jobs</h2><div class="scroll"><table>${n.runners.flatMap(r=>r.past.map(p=>[...p,r.id])).sort((a,b)=>a[0]-b[0]).slice(0,5).map(p=>`<tr><td>${p[3]}</td><td>${p[2]?'Succeeded':'<span style="color:var(--bad)">Failed</span>'}</td><td>${p[1]} min</td><td class="soft">${p[4]}</td></tr>`).join('')||'<tr><td class="soft">None yet</td></tr>'}</table></div></section>
+ <section><h2>Remote actions</h2><div class="scroll"><table>${actions.filter(a=>a.node==n.id).map(a=>`<tr><td>${verb[a.kind]} ${a.runner||'runintosh'}</td><td>${lab[a.state]}<div class="soft small">${a.note||''}</div></td><td class="soft">${a.by}<br>${a.at}</td></tr>`).join('')||'<tr><td class="soft">None yet</td></tr>'}</table></div></section>
+ ${can('admin')?`<section>${b('Remove this node','ask-remove:'+n.id,'danger')}</section>`:''}`;}
+function empty(){return `<main><div class="narrow"><h1>No Macs connected yet</h1>${can('admin')?`<p style="margin:8px 0 18px">Connect a Mac to see its runners and jobs here. Runners already on it keep working.</p>${b('Add a Mac','go:add','main')}`:`<p style="margin-top:8px">An admin can connect the first one. You’ll then see its runners and jobs here.</p>`}</div></main>`;}
+// one status per Mac, worst news first
+function mac(n){const rs=n.runners,c=k=>rs.filter(r=>r.st==k).length,jobs=rs.filter(r=>r.job).length,j=jobs==1?'1 job':jobs+' jobs';
+ if(!n.on)return ['stopped','Offline',`Offline since ${n.seen}`];
+ if(c('stopped'))return ['stopped','Needs attention',jobs?`Running ${j}, but part of it has stopped`:'Part of it has stopped'];
+ if(!c('run')&&!c('idle')&&c('finishing'))return ['finishing','Pausing soon',`Finishing ${j}, then pausing`];
+ if(!c('run')&&!c('idle'))return ['paused','Paused','Paused. New jobs are waiting on GitHub.'];
+ if(jobs)return ['run',`Running ${j}`,`Running ${j}`];return ['idle','Ready','Ready for a job'];}
+const chip=(k,t)=>`<span class="st ${k}"><i></i>${t}</span>`;
+function macButton(n){const w=actions.filter(a=>a.node==n.id&&a.runner&&a.state=='waiting');
+ if(w.length){const v=w[0].kind=='resume'?'resume':w[0].kind=='stop'?'stop its job':'pause';return `<span class="act">${n.on?`Asking ${n.id} to ${v}`:`Will ${v} when it’s back online`} ${can('member')?b('Cancel','cancelall:'+n.id,'link'):''}</span>`;}
+ if(!can('member')||!n.rc)return '';
+ if(!n.on)return b('Pause when it’s back','mac:pause:'+n.id);
+ return n.runners.some(r=>r.st=='run'||r.st=='idle')?b('Pause','mac:pause:'+n.id,'main'):n.runners.some(r=>r.st=='paused'||r.st=='finishing')?b('Resume','mac:resume:'+n.id,'main'):'';}
+function fixes(n){let h='';
+ if(!n.on)h+=`<div class="note bad">Check that the Mac is on, awake and connected to the internet.</div>`;
+ n.runners.filter(r=>r.st=='stopped').forEach(r=>{const w=live(n.id,r.id);h+=`<div class="note bad"><strong>${n.id} can run fewer jobs at once than usual.</strong> One of its runners stopped and didn’t start again. If trying again doesn’t help, restart the Mac.${w||!can('member')||!n.rc?'':`<div class="row">${b('Try again',`do:resume:${n.id}:${r.id}`)}</div>`}</div>`});
+ if(n.next&&n.brew)h+=`<div class="note"><strong>An update has to be installed at the Mac.</strong><details><summary>Show how</summary>Open Terminal on ${n.id} and run:${cmd('brew upgrade runintosh')}</details></div>`;
+ else if(n.next&&n.on&&n.rc&&can('admin'))h+=live(n.id,null)?`<div class="note info">Updating ${n.id}</div>`:`<div class="note info"><div class="row between" style="margin:0"><span>An update is ready.</span>${b('Update',`do:update:${n.id}:`)}</div></div>`;
+ if(!n.rc&&can('member'))h+=`<div class="note info">You can only watch this Mac. Its owner hasn’t allowed control from here.</div>`;return h;}
+function VS(){const n=N(S.node),m=mac(n),jobs=n.runners.filter(r=>r.job),past=n.runners.flatMap(r=>r.past).sort((a,b)=>(a[0]-a[1])-(b[0]-b[1])).slice(0,3),ago=p=>{const t=p[0]-p[1];return t<1?'just now':t<60?t+' min ago':Math.round(t/60)+' h ago'};
+ return `<main class="a"><div class="rail">${nodes.map(x=>`<button data-a="pick:${x.id}" aria-pressed="${x.id==n.id}"><strong>${x.id}</strong><div>${chip(mac(x)[0],mac(x)[1])}</div></button>`).join('')}${can('admin')?`<div style="padding:10px 12px">${b('Add a Mac','go:add')}</div>`:''}</div>
+ <div class="pane"><div class="simple"><div class="big"><div><h1>${n.id}</h1><p class="say">${m[2]}</p></div>${macButton(n)}</div>${fixes(n)}
+ ${jobs.length?`<section><h2>Running now</h2>${jobs.map(r=>`<div class="job"><div class="row between"><strong>${r.job.name}</strong><span class="soft">${r.job.usual>r.job.min?`About ${r.job.usual-r.job.min} min left`:'Taking longer than usual'}</span></div><div class="meter"><b style="width:${Math.min(100,r.job.min/r.job.usual*100)}%"></b></div></div>`).join('')}</section>`:''}
+ ${past.length?`<section><h2>Finished recently</h2>${past.map(p=>`<div class="job row between"><strong>${p[3]}</strong><span>${p[2]?'Succeeded':'<span style="color:var(--bad)">Failed</span>'} <span class="soft">${ago(p)}</span></span></div>`).join('')}</section>`:''}
+ <p style="margin-top:26px">This month’s jobs would have cost <strong>${n.cost}</strong> on GitHub’s own machines.</p>
+ <details class="more" ${S.more?'open':''}><summary>Technical details</summary>
+ <dl class="facts"><div><dt>Mac</dt><dd>${n.kind}</dd></div>${n.on?`<div><dt>CPU</dt><dd>${n.cpu}%</dd></div><div><dt>Memory</dt><dd>${n.mem}</dd></div><div><dt>Free disk</dt><dd>${n.disk}</dd></div>`:''}<div><dt>runintosh</dt><dd>${n.ver}</dd></div><div><dt>Added by</dt><dd>${n.by}</dd></div></dl>
+ <section><h2>Runners</h2><p class="soft">Each runner does one job at a time.</p>${n.runners.map(r=>`<div class="runner"><div><h3>${r.id}</h3><div class="soft small">${r.src}${r.job?`, branch ${r.job.branch}`:''}</div>${st(r.st)}</div><div class="row">${controls(n,r)}</div></div>`).join('')}<p style="margin-top:12px">${b('Add or remove a runner','runnerhelp:'+n.id,'link')}</p></section>
+ <section><h2>What people did from here</h2><div class="scroll"><table>${actions.filter(a=>a.node==n.id).map(a=>`<tr><td>${verb[a.kind]} ${a.runner||'runintosh'}</td><td>${lab[a.state].replace('node','Mac')}<div class="soft small">${(a.note||'').replace('The node','The Mac')}</div></td><td class="soft">${a.by}<br>${a.at}</td></tr>`).join('')||'<tr><td class="soft">Nothing yet</td></tr>'}</table></div></section>
+ ${can('admin')?`<section>${b('Remove this Mac','ask-remove:'+n.id,'danger')}</section>`:''}</details></div></div></main>`;}
+function VA(){const n=N(S.node);return `<main class="a"><div class="rail">${nodes.map(m=>`<button data-a="pick:${m.id}" aria-pressed="${m.id==n.id}"><div class="row between"><strong>${m.id}</strong>${m.on?'':'<span class="small" style="color:var(--bad)">Offline</span>'}</div>${m.runners.map(r=>`<div class="small">${st(r.st)}</div>`).join('')}</button>`).join('')}${can('admin')?`<div style="padding:10px 12px">${b('Add a Mac','go:add')}</div>`:''}</div><div class="pane">${detail(n)}</div></main>`;}
+function add(){return `<main><div class="narrow"><h1>Add a Mac</h1><p class="soft">The Mac’s owner does the first two steps at the Mac. They don’t need an account here.</p><ol class="steps" style="padding:0;margin:12px 0;list-style:none"><li><h3>Install runintosh, if it isn’t there yet</h3>${cmd('curl -fsSL https://raw.githubusercontent.com/calinbogdan/runintosh/main/install.sh | bash')}</li><li><h3>Connect the Mac</h3>${cmd('runintosh join https://runners.fernhill.example')}<p class="small" style="margin-top:8px">It asks for the Mac’s administrator password and whether to allow remote control, then shows a code. Everyone in Fernhill will see every runner on the Mac, including runners for personal repos.</p></li><li><h3>Approve it here</h3>${S.joining==2?'<div class="note info"><strong>design-mini is connected.</strong> It will appear with your other Macs.</div>':S.joining?`<div class="note info"><strong>design-mini wants to join.</strong> Mac mini, M4. Remote control on.<br>Approve it only if the Mac shows the code <strong>KDW-481</strong>.<div class="row" style="margin-top:10px">${b('Approve design-mini','join2','main')}${b('Reject','join0')}</div></div>`:`<p class="soft">Waiting for a Mac to ask.</p>${b('Prototype: a Mac asks to join','join1','link')}`}</li></ol>${b('Back to Macs','go:home','link')}</div></main>`;}
+function peoplePage(){const mgr=can('admin'),may=r=>S.role=='owner'||(S.role=='admin'&&rank[r]<2);return `<main><div class="narrow"><div class="row between"><h1>People</h1>${mgr?b('Invite someone','ask-invite','main'):''}</div><div class="scroll"><table style="margin-top:16px"><tr><th>Name</th><th>Role</th><th></th></tr>${people.map((p,i)=>`<tr><td><strong>${p[0]}</strong>${p[0]==me[S.role]?' (you)':''}<div class="soft small">${p[1]}</div></td><td>${mgr&&may(p[2])&&p[0]!=me[S.role]?`<select aria-label="Role of ${p[0]}" data-role="${i}">${Object.keys(rank).filter(may).map(r=>`<option ${r==p[2]?'selected':''}>${r}</option>`).join('')}</select>`:p[2]}</td><td>${p[0]==me[S.role]?(p[2]=='owner'?'<span class="soft small">The last owner can’t leave</span>':b('Leave','ask-out:'+i)):mgr&&may(p[2])?b('Remove','ask-out:'+i):''}</td></tr>`).join('')}</table></div>
+ ${mgr?`<section><h2>Invitation links</h2><div class="scroll"><table>${invites.map((v,i)=>`<tr><td>Joins as ${v[0]}</td><td>${v[3]}<div class="soft small">${v[2]}</div></td><td class="soft">Made by ${v[1]}</td><td>${v[3]=='Not used yet'?b('Cancel','uninvite:'+i):''}</td></tr>`).join('')}</table></div></section>`:''}
+ <section><h2>What each role can do</h2><div class="scroll"><table><tr><th>Viewer</th><td>See Macs, jobs and savings</td></tr><tr><th>Member</th><td>Also pause and resume Macs</td></tr><tr><th>Admin</th><td>Also stop jobs, update, add and remove Macs, invite people</td></tr><tr><th>Owner</th><td>Also manage admins, sign-in, licence or billing, and delete the organisation</td></tr></table></div></section></div></main>`;}
+function render(){const body=S.page=='people'?peoplePage():S.page=='add'&&can('admin')?add():S.scene=='empty'?empty():{S:VS,A:VA}[S.variant]();
+ app.innerHTML=`<header class="top"><strong>Fernhill</strong><nav aria-label="Main">${[['home','Macs'],['people','People'],...(can('owner')?[['settings','Settings']]:[])].map(p=>`<button data-a="go:${p[0]}" ${S.page==p[0]?'aria-current="page"':''}>${p[1]}</button>`).join('')}</nav><span class="soft">${me[S.role]}, ${S.role}</span></header>${S.page=='settings'?'<main><div class="narrow"><h1>Settings</h1><p class="soft">Not drawn. Sign-in, licence or billing, and deleting the organisation go here. Only owners see this page.</p></div></main>':body}`;
+ proto.innerHTML=`<button data-a="v:-1" aria-label="Previous design">←</button><b>${S.variant}: ${V[S.variant]}</b><button data-a="v:1" aria-label="Next design">→</button><label>Role <select data-set="role">${Object.keys(rank).map(r=>`<option ${r==S.role?'selected':''}>${r}</option>`).join('')}</select></label><label>Macs <select data-set="scene"><option value="busy">four</option><option value="empty" ${S.scene=='empty'?'selected':''}>none</option></select></label>`;
+ try{history.replaceState(0,'',`?variant=${S.variant}&role=${S.role}&scene=${S.scene}`)}catch(e){}}
+function ask(t,h,btns){dlg.innerHTML=`<h2 id="dt">${t}</h2>${h}<div class="row">${btns}</div>`;dlg.showModal();}
+function act(kind,nid,rid){const n=N(nid),r=R(rid);const a=A(kind,nid,rid||null,me[S.role],'16:40','waiting','Expires tomorrow at 16:40');actions.unshift(a);
+ if(n.on)setTimeout(()=>{if(a.state!='waiting')return;a.note='';
+  if(kind=='update'){if(n.brew){a.state='refused'}else{a.state='done';n.ver=n.next;n.next=null}}
+  else if(kind=='resume'){if(r.st=='stopped'){a.state='failed';a.note='The runner stopped again straight after starting'}else{r.st=r.job?'run':'idle';a.state='done';actions.forEach(o=>{if(o.runner==rid&&o.state=='picked'){o.state='cancelled';o.note='Resumed before it paused'}})}}
+  else if(kind=='pause'&&r.job){r.st='finishing';a.state='picked';a.note=`Waiting for ${r.job.name} to finish`;setTimeout(()=>{if(a.state!='picked')return;end(r,1);a.state='done';a.note='';render()},9000)}
+  else{if(r.job)end(r,0);else{r.st='paused';r.since=1;r.who=a.by}a.state='done'}render()},5000);}
+function end(r,ok){r.past.push([r.job.min,r.job.min,ok,r.job.name]);r.job=null;r.st='paused';r.since=1;r.who=null}
+document.addEventListener('click',e=>{const el=e.target.closest('[data-a]');if(!el)return;const [k,x,y,z]=el.dataset.a.split(':');
+ if(k=='copy'){navigator.clipboard?.writeText(el.previousElementSibling.textContent).catch(()=>{});el.textContent='Copied';return}
+ if(k=='shut')return dlg.close();
+ if(k=='ask-stop'){const r=R(y);return ask(`Stop ${r.job.name} now?`,`<p>The job will fail on GitHub after ${r.job.min} minutes of work. ${y} then stays paused until someone resumes it.</p>`,b('Let it finish','shut')+b('Stop the job',`do:stop:${x}:${y}`,'danger main'))}
+ if(k=='ask-remove')return ask(`Remove ${x}?`,`<p>It disappears from Fernhill and goes back to working on its own. Its runners keep taking jobs. To connect it again, someone has to run the join command at the Mac.</p>`,b('Keep it','shut')+b(`Remove ${x}`,'removed:'+x,'danger main'));
+ if(k=='runnerhelp')return ask('Add or remove a runner',`<p>This happens at ${x}, with a GitHub login that administers the repo or organisation. You can do it over SSH.</p>${cmd('runintosh runner add')}${cmd('runintosh runner remove')}<p class="soft">The change shows up here once the Mac reports it.</p>`,b('Close','shut'));
+ if(k=='ask-invite')return ask('Invite someone',`<label>They join as <select id="ir"><option>viewer</option><option selected>member</option>${can('owner')?'<option>admin</option>':''}</select></label><p>You’ll get a link to send them. Whoever opens it first joins, so send it privately. It works once, for 7 days.</p>`,b('Cancel','shut')+b('Create link','invited','main'));
+ if(k=='invited'){const r=document.getElementById('ir').value;invites.unshift([r,me[S.role],'Expires in 7 days','Not used yet']);render();dlg.innerHTML=`<h2 id="dt">Send this link</h2><p>It’s shown only now. Whoever opens it first joins as ${r}.</p>${cmd('https://runners.fernhill.example/join/8fK2-qv7N-xR4t')}<div class="row">${b('Done','shut','main')}</div>`;return}
+ if(k=='ask-out'){const p=people[x],mine=nodes.filter(n=>n.by==p[0]),self=p[0]==me[S.role];return ask(self?'Leave Fernhill?':`Remove ${p[0]}?`,`<p>${self?'You lose':'They lose'} access straight away. Unused invitations and waiting actions are cancelled.</p>${!self&&mine.length?`<p><strong>Macs they added stay connected:</strong></p><ul>${mine.map(n=>`<li>${n.id}</li>`).join('')}</ul><p>They may still have an account on ${mine.length>1?'these Macs':'this Mac'}, or access to the repos on GitHub. Check both.</p>`:''}`,b('Cancel','shut')+b(self?'Leave':'Remove '+p[0],'out:'+x,'danger main'))}
+ if(dlg.open)dlg.close();
+ if(k=='do')act(x,y,z);
+ if(k=='mac')N(y).runners.filter(r=>x=='pause'?!['paused','finishing','stopped'].includes(r.st):['paused','finishing'].includes(r.st)).forEach(r=>act(x,y,r.id));
+ if(k=='cancelall')actions.filter(a=>a.node==x&&a.runner&&a.state=='waiting').forEach(a=>{a.state='cancelled';a.note='Cancelled by '+me[S.role]});
+ if(k=='cancel'){const a=actions.find(a=>a.id==x);if(a.state=='waiting'){a.state='cancelled';a.note='Cancelled by '+me[S.role]}}
+ if(k=='removed'){nodes.splice(nodes.findIndex(n=>n.id==x),1);S.open=null;S.node=nodes[0]?.id;if(!nodes.length)S.scene='empty'}
+ if(k=='out'){if(people[x][0]==me[S.role])return;people.splice(x,1)}
+ if(k=='uninvite')invites.splice(x,1);
+ if(k=='go'){S.page=x;S.open=null}if(k=='pick')S.node=x;if(k=='open')S.open=x;if(k=='close')S.open=null;
+ if(k.startsWith('join'))S.joining=+k[4];
+ if(k=='v')flip(+x);render();});
+document.addEventListener('toggle',e=>{if(e.target.matches?.('.more'))S.more=e.target.open},true);
+document.addEventListener('change',e=>{const t=e.target;if(t.dataset.set){S[t.dataset.set]=t.value;if(t.dataset.set=='role'&&!can('owner')&&S.page=='settings')S.page='home';render()}if(t.dataset.role)people[t.dataset.role][2]=t.value;});
+function flip(d){const k=Object.keys(V);S.variant=k[(k.indexOf(S.variant)+d+2)%2];S.open=null;S.page='home'}
+document.addEventListener('keydown',e=>{if(dlg.open||/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;if(e.key=='ArrowLeft'||e.key=='ArrowRight'){flip(e.key=='ArrowLeft'?-1:1);render()}});
+if(!V[S.variant])S.variant='S';if(!(S.role in rank))S.role='admin';render();
+</script></body></html>
