@@ -123,13 +123,14 @@ func summarise(file string, jobs []github.PastJob) []ledger.Before {
 	return out
 }
 
+func escapeXML(s string) string {
+	var b strings.Builder
+	_ = xml.EscapeText(&b, []byte(s))
+	return b.String()
+}
+
 // recordPlist runs `runintosh record` at login and every hour.
 func recordPlist(program, dataDir string) string {
-	esc := func(s string) string {
-		var b strings.Builder
-		_ = xml.EscapeText(&b, []byte(s))
-		return b.String()
-	}
 	return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -138,13 +139,13 @@ func recordPlist(program, dataDir string) string {
 	<string>` + recordLabel + `</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>` + esc(program) + `</string>
+		<string>` + escapeXML(program) + `</string>
 		<string>record</string>
 	</array>
 	<key>EnvironmentVariables</key>
 	<dict>
 		<key>XDG_DATA_HOME</key>
-		<string>` + esc(filepath.Dir(dataDir)) + `</string>
+		<string>` + escapeXML(filepath.Dir(dataDir)) + `</string>
 	</dict>
 	<key>RunAtLoad</key>
 	<true/>

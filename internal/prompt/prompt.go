@@ -19,6 +19,8 @@ type Prompter interface {
 	Multi(title string, opts []Option, current []string) ([]string, error)
 	Choose(title, help string, opts []Option, current string) (string, error)
 	Text(title, help, current string, validate func(string) error) (string, error)
+	// Secret is Text that hides what is typed.
+	Secret(title, help, current string, validate func(string) error) (string, error)
 	Confirm(title, help string, current bool) (bool, error)
 }
 
@@ -63,6 +65,12 @@ func (Terminal) Choose(title, help string, opts []Option, current string) (strin
 func (Terminal) Text(title, help, current string, validate func(string) error) (string, error) {
 	v := current
 	err := run(huh.NewInput().Title(title).Description(help).Value(&v).Validate(validate))
+	return v, err
+}
+
+func (Terminal) Secret(title, help, current string, validate func(string) error) (string, error) {
+	v := current
+	err := run(huh.NewInput().Title(title).Description(help).EchoMode(huh.EchoModePassword).Value(&v).Validate(validate))
 	return v, err
 }
 

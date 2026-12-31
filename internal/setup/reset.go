@@ -11,9 +11,11 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/calinbogdan/runintosh/internal/config"
 	"github.com/calinbogdan/runintosh/internal/github"
 	"github.com/calinbogdan/runintosh/internal/ledger"
 	"github.com/calinbogdan/runintosh/internal/runner"
+	"github.com/calinbogdan/runintosh/internal/status"
 )
 
 // Reset executes `runintosh reset` with the arguments after "reset".
@@ -56,7 +58,9 @@ func (c command) reset(args []string) error {
 	}
 	_, err = os.Stat(c.dataDir)
 	hasData := err == nil
-	if !hasConfig && !hasData {
+	_, err = os.Lstat(config.HeadersPath(*path))
+	hasKey := err == nil
+	if !hasConfig && !hasData && !hasKey {
 		c.printf("Nothing to reset: this Mac isn't set up, and there are no saved choices.")
 		return nil
 	}
@@ -96,6 +100,9 @@ func (c command) reset(args []string) error {
 			return err
 		}
 	}
+	if err := c.stopReporting(); err != nil {
+		return err
+	}
 	// Unfinished or unreadable installs.
 	left, err := runner.Dirs(c.dataDir)
 	if err != nil {
@@ -115,6 +122,12 @@ func (c command) reset(args []string) error {
 		}
 		c.printf("✓ This Mac can sleep again")
 	}
+	if err := status.Forget(c.dataDir); err != nil {
+		return err
+	}
+	if err := config.SaveHeaders(*path, ""); err != nil {
+		return err
+	}
 	// Our own copy of gh. Anything else in the folder isn't ours, so it stays.
 	if err := os.Remove(filepath.Join(c.dataDir, "gh")); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -125,9 +138,9 @@ func (c command) reset(args []string) error {
 		if err := os.Remove(*path); err != nil {
 			return err
 		}
-		if dir := filepath.Dir(*path); filepath.Base(dir) == "runintosh" {
-			_ = os.Remove(dir) // fails harmlessly if anything else is in it
-		}
+	}
+	if dir := filepath.Dir(*path); (hasConfig || hasKey) && filepath.Base(dir) == "runintosh" {
+		_ = os.Remove(dir) // fails harmlessly if anything else is in it
 	}
 	if len(all) > 0 && c.mac.AutoLoginUser() != "" {
 		c.printf("This Mac still logs in automatically. To change that: System Settings > Users & Groups.")
@@ -150,6 +163,9 @@ func (c command) removeRunners(all []*runner.Runner, skipGitHub, yes bool) error
 			return fmt.Errorf("%w\nNothing on this Mac was changed. To remove the runner from this Mac only, run: runintosh reset --skip-github", err)
 		}
 		c.printf("✓ Removed %s from %s", runners(len(all)), all[0].Repo)
+	}
+	if err := c.stopReporting(); err != nil {
+		return err
 	}
 	for _, r := range all {
 		if err := c.removeFromMac(r); err != nil {

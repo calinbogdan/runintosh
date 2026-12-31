@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"time"
 )
 
 // loginItem is a LaunchAgent of our own.
@@ -56,10 +57,17 @@ func (i loginItem) install(content string) error {
 	if err := os.WriteFile(plist, []byte(content), 0o644); err != nil {
 		return err
 	}
-	if out, err := exec.Command("/bin/launchctl", "bootstrap", domain(), plist).CombinedOutput(); err != nil {
-		return fmt.Errorf("%w: %s", err, out)
+	// launchd can refuse for a moment while the one just stopped is still ending.
+	for attempt := 1; ; attempt++ {
+		out, err := exec.Command("/bin/launchctl", "bootstrap", domain(), plist).CombinedOutput()
+		if err == nil {
+			return nil
+		}
+		if attempt == 5 {
+			return fmt.Errorf("%w: %s", err, out)
+		}
+		time.Sleep(time.Second)
 	}
-	return nil
 }
 
 func (i loginItem) remove() error {

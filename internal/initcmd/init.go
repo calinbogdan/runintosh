@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -17,6 +18,10 @@ import (
 	"github.com/calinbogdan/runintosh/internal/host"
 	"github.com/calinbogdan/runintosh/internal/prompt"
 )
+
+// headersVar is OTel's own variable. init reads the key from it, not from a
+// flag, because every process can read command lines.
+const headersVar = "OTEL_EXPORTER_OTLP_METRICS_HEADERS"
 
 // ErrCancelled means the user backed out and nothing was saved.
 var ErrCancelled = errors.New("cancelled; nothing was saved")
@@ -59,6 +64,7 @@ func (c command) run(args []string) error {
 	cpus := fs.Int("cpus", 0, "cores for the Linux VM")
 	memory := fs.Int("memory", 0, "`GB` of memory for the Linux VM")
 	awake := fs.Bool("keep-awake", false, "stop this Mac from sleeping")
+	endpoint := fs.String("metrics-endpoint", "", "full `URL` to send metrics to, or \"\" to turn them off; with --yes, headers come from "+headersVar)
 	allowPublic := fs.Bool("allow-public-repo", false, "allow a public repository, whose pull requests may run code on this Mac")
 	yes := fs.Bool("yes", false, "save without asking questions")
 	if err := fs.Parse(args); err != nil {
@@ -89,6 +95,12 @@ func (c command) run(args []string) error {
 		cfg.VM = &config.VM{}
 	}
 	awakeSet := err == nil // a saved answer counts as set
+	headers, err := config.LoadHeaders(*path)
+	if err != nil {
+		return err
+	}
+	// The saved headers hold a key for this service, and no other.
+	savedFor := serviceOf(cfg.Metrics)
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "use":
@@ -117,6 +129,11 @@ func (c command) run(args []string) error {
 			cfg.VM.MemoryGB = *memory
 		case "keep-awake":
 			cfg.KeepAwake, awakeSet = *awake, true
+		case "metrics-endpoint":
+			cfg.Metrics = nil
+			if *endpoint != "" {
+				cfg.Metrics = &config.Metrics{Endpoint: *endpoint}
+			}
 		}
 	})
 	// Checked here because 0 would otherwise count as unanswered.
@@ -132,7 +149,13 @@ func (c command) run(args []string) error {
 	if *yes {
 		// Leave sleep alone unless told otherwise: --yes means nobody saw the question.
 		c.fillDefaults(&cfg)
-	} else if err := c.askAll(&cfg, awakeSet, *allowPublic); err != nil {
+		if value, ok := os.LookupEnv(headersVar); ok {
+			headers = strings.TrimSpace(value)
+		} else if headers != "" && savedFor != "" && cfg.Metrics != nil && serviceOf(cfg.Metrics) != savedFor {
+			fmt.Fprintln(c.out, "The saved headers were for another service, so they are removed. Set "+headersVar+" to send new ones.")
+			headers = ""
+		}
+	} else if err := c.askAll(&cfg, &headers, savedFor, awakeSet, *allowPublic); err != nil {
 		if errors.Is(err, prompt.ErrAborted) {
 			return ErrCancelled
 		}
@@ -144,6 +167,18 @@ func (c command) run(args []string) error {
 	}
 	if cfg.RunIn != config.RunLinuxVM {
 		cfg.VM = nil
+	}
+	if !cfg.RunnerHere() {
+		if flagSet(fs, "metrics-endpoint") && *endpoint != "" {
+			return errors.New("metrics need a runner that runs directly on this Mac")
+		}
+		cfg.Metrics = nil
+	}
+	if cfg.Metrics == nil {
+		headers = ""
+	}
+	if _, err := config.ParseHeaders(headers); err != nil {
+		return err
 	}
 	if err := cfg.Validate(c.host); err != nil {
 		return err
@@ -167,6 +202,10 @@ func (c command) run(args []string) error {
 			return err
 		}
 	}
+	// Before the config, which is what turns metrics on.
+	if err := config.SaveHeaders(*path, headers); err != nil {
+		return err
+	}
 	if err := config.Save(*path, cfg); err != nil {
 		return err
 	}
@@ -185,7 +224,19 @@ func (c command) run(args []string) error {
 	return c.setUp(*path, *allowPublic)
 }
 
-func (c command) askAll(cfg *config.Config, awakeSet, allowPublic bool) error {
+// serviceOf is the service that metrics go to, or "" while they are off.
+func serviceOf(m *config.Metrics) string {
+	if m == nil {
+		return ""
+	}
+	u, err := url.Parse(m.Endpoint)
+	if err != nil {
+		return ""
+	}
+	return u.Host
+}
+
+func (c command) askAll(cfg *config.Config, headers *string, savedFor string, awakeSet, allowPublic bool) error {
 	var err error
 	if cfg.Uses, err = c.ask.Multi("What do you want to use this Mac for?", []prompt.Option{
 		{Label: "GitHub Actions self-hosted runner", Value: config.UseRunner},
@@ -265,8 +316,42 @@ func (c command) askAll(cfg *config.Config, awakeSet, allowPublic bool) error {
 		if !awakeSet {
 			cfg.KeepAwake = true
 		}
-		cfg.KeepAwake, err = c.ask.Confirm("Stop this Mac from sleeping?", "While it sleeps, no jobs or agents run. Applies while it is plugged in and you are logged in.", cfg.KeepAwake)
+		if cfg.KeepAwake, err = c.ask.Confirm("Stop this Mac from sleeping?", "While it sleeps, no jobs or agents run. Applies while it is plugged in and you are logged in.", cfg.KeepAwake); err != nil {
+			return err
+		}
 	}
+
+	if cfg.Has(config.UseRunner) && cfg.RunIn == config.RunDirect {
+		return c.askMetrics(cfg, headers, savedFor)
+	}
+	return nil
+}
+
+func (c command) askMetrics(cfg *config.Config, headers *string, savedFor string) error {
+	on, err := c.ask.Confirm("Send metrics about this Mac?", "To a service you choose, such as PostHog, Datadog, Dash0 or your own OpenTelemetry collector.", cfg.Metrics != nil)
+	if err != nil {
+		return err
+	}
+	if !on {
+		cfg.Metrics = nil
+		return nil
+	}
+	current := ""
+	if cfg.Metrics != nil {
+		current = cfg.Metrics.Endpoint
+	}
+	endpoint, err := c.ask.Text("What is the metrics URL?", "The full OTLP/HTTP URL your service gives you for metrics. It is used exactly as given.", current, config.ValidateEndpoint)
+	if err != nil {
+		return err
+	}
+	cfg.Metrics = &config.Metrics{Endpoint: endpoint}
+	if savedFor != "" && serviceOf(cfg.Metrics) != savedFor {
+		*headers = ""
+	}
+	*headers, err = c.ask.Secret("Which headers does your service need?",
+		"name=value,name=value, such as Authorization=Bearer <token>. Leave empty for none. Jobs can read them, so use a key that can only send data.",
+		*headers, func(s string) error { _, err := config.ParseHeaders(s); return err })
+	*headers = strings.TrimSpace(*headers)
 	return err
 }
 
@@ -392,6 +477,16 @@ func (c command) summary(cfg config.Config) {
 		line("Sleep", "off while plugged in and logged in")
 	} else {
 		line("Sleep", "unchanged")
+	}
+	if cfg.Metrics == nil {
+		line("Metrics", "off")
+	} else {
+		line("Metrics", cfg.Metrics.Endpoint)
+		fmt.Fprintln(c.out, "\n  Metrics carry this Mac's name and a random ID, the names of its runners, repository,\n  workflows and jobs, and job results. Never branch or step names.")
+		fmt.Fprintln(c.out, "  Jobs run as you, so they can read the key. Use one that can only send data.")
+		if config.Unencrypted(cfg.Metrics.Endpoint) {
+			fmt.Fprintln(c.out, "  Warning: http to another machine isn't encrypted, so the key and readings can be read on the way.")
+		}
 	}
 	if cfg.Runner != nil && cfg.Runner.Start == config.StartBoot && c.host.FileVaultOn {
 		fmt.Fprintln(c.out, "\n  FileVault is on. Turn it off in System Settings before automatic login can work.")

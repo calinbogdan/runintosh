@@ -47,6 +47,10 @@ type mac interface {
 	KeepsAwake() bool
 	// RecordJobs adds or removes the login item that records finished jobs.
 	RecordJobs(on bool) error
+	// Report (re)starts the login item that sends metrics, using the choices in
+	// this config file. With "" it removes it.
+	Report(configPath string) error
+	Reporting() bool
 }
 
 type command struct {
@@ -121,7 +125,7 @@ func (c command) setup(args []string) error {
 	if why := cfg.NotYet(); why != "" {
 		c.printf("%s", why)
 	}
-	if !cfg.CanSetUp() && !c.mac.KeepsAwake() {
+	if !cfg.CanSetUp() && !c.mac.KeepsAwake() && !c.mac.Reporting() {
 		return errors.New("nothing to set up")
 	}
 
@@ -165,6 +169,9 @@ func (c command) setup(args []string) error {
 	}
 	if cfg.KeepAwake {
 		c.printf("✓ This Mac stays awake while it is plugged in and you are logged in")
+	}
+	if err := c.setUpReporter(cfg, *path); err != nil {
+		return err
 	}
 	if len(current) == 0 {
 		return nil
@@ -223,6 +230,11 @@ func (c command) plan(cfg config.Config, current []*runner.Runner) {
 	}
 	if cfg.KeepAwake {
 		c.printf("  • keep this Mac awake while it is plugged in and you are logged in")
+	}
+	if sendsMetrics(cfg) {
+		c.printf("  • add a login item that will send this Mac's CPU, memory and free disk space to %s", cfg.Metrics.Endpoint)
+	} else if c.mac.Reporting() {
+		c.printf("  • stop sending metrics, and remove that login item and its key")
 	}
 	if cfg.RunnerHere() {
 		c.printf("\nJobs run as you, so they can read your files. Only use a repository whose contributors you trust.")
