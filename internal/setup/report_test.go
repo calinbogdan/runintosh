@@ -155,3 +155,33 @@ func TestReportPlistIsValidWithAwkwardPaths(t *testing.T) {
 		t.Errorf("KeepAlive is %s, %v", out, err)
 	}
 }
+
+func TestTelemetryAppliesOnlyMetrics(t *testing.T) {
+	f := start(t, direct("me/app", config.StartManual), map[string]any{"Choose workflow": false})
+	url, requests := metricsService(t, http.StatusOK)
+	sendingTo(t, f, url, true)
+	telemetry := func() {
+		t.Helper()
+		if err := f.telemetry(f.path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	telemetry()
+	if f.mac.reporting != "" || requests.Load() != 0 || !strings.Contains(f.output(), "no runner yet") {
+		t.Fatalf("without a runner:\n%s", f.output())
+	}
+
+	sendingTo(t, f, url, false)
+	f.run(f.setup, "--config", f.path)
+	asked := len(f.ask.asked)
+	sendingTo(t, f, url, true)
+	telemetry()
+	if f.mac.reporting != f.path || requests.Load() != 1 || len(f.ask.asked) != asked {
+		t.Fatalf("reporting %q, %d requests:\n%s", f.mac.reporting, requests.Load(), f.output())
+	}
+	sendingTo(t, f, url, false)
+	telemetry()
+	if f.mac.reporting != "" || f.installed() == nil {
+		t.Fatalf("reporting %q:\n%s", f.mac.reporting, f.output())
+	}
+}

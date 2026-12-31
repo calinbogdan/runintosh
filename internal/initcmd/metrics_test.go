@@ -201,3 +201,14 @@ func TestTheSummaryHidesKeysInTheURL(t *testing.T) {
 		t.Fatal(output(c))
 	}
 }
+
+func TestHeadersAreIgnoredWhileMetricsAreOff(t *testing.T) {
+	t.Setenv(headersVar, "s3cret")
+	c, _, path := start(t, mini, nil)
+	if err := c.run([]string{"--yes", "--config", path, "--use", "runner", "--device", "personal", "--repo", "me/app"}); err != nil {
+		t.Fatal(err)
+	}
+	if exists(config.HeadersPath(path)) {
+		t.Fatal("a key was saved")
+	}
+}

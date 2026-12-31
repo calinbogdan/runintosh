@@ -26,6 +26,7 @@ Usage:
   runintosh workflows  Move workflow jobs to this Mac, through a pull request
   runintosh start      Run jobs in this window, if you chose to start the runner yourself
   runintosh status     Watch this Mac's runners and the jobs they're running
+  runintosh telemetry  Choose where this Mac sends metrics, or turn them off
   runintosh reset      Undo setup and delete your saved choices
   runintosh update     Update runintosh to the newest release
   runintosh --version  Show the installed version
@@ -67,6 +68,10 @@ func main() {
 		exit(setup.Start(ctx, args, os.Stdout))
 	case "status":
 		exit(status.Run(ctx, args, os.Stdout))
+	case "telemetry":
+		exit(initcmd.Telemetry(args, os.Stdout, func(path string) error {
+			return setup.Telemetry(ctx, path, version, os.Stdout)
+		}))
 	case "reset":
 		exit(setup.Reset(ctx, args, os.Stdout))
 	case "report": // for the login item, so not in the usage
