@@ -19,3 +19,15 @@ _Avoid_: Agent, host, machine, worker
 **Runner**:
 A GitHub Actions self-hosted runner. One node can have several.
 _Avoid_: Worker, node
+
+**Remote action**:
+One of the fixed things an orchestrator may ask a node to do, such as adding or pausing a runner.
+_Avoid_: Command; "action" alone where it could mean a GitHub Action
+
+**Remote control**:
+The owner's switch, on the Mac itself, for whether a node accepts remote actions. When it is off, the node only reports.
+_Avoid_: Managed mode; "managed" describes an orchestrator we host
+
+**Approved source**:
+A repository or organisation that the owner has allowed, on the Mac itself, to run jobs on that node. For an organisation, this means its private repositories.
+_Avoid_: Allowlist, trusted repo
